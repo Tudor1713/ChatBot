@@ -1,3 +1,34 @@
+# ChatBot 验证记录
+
+## 2.7.0 参考人物（2026-11-15）
+
+验收目标：把公开的「人格蒸馏」提示词整理成内置卡片，让用户能把自己的聊天记录与高情商人物卡片一起交给模型，生成与上下文相关的回复；卡片不能污染判断结果，也不能在无人值守时替换用户人设。
+
+| 用户可观察的保证 | 验证方式 | 结果 |
+|---|---|---|
+| 9 张卡片内容与出处完整 | `tests/test_personas.py::PersonaLibraryTests` | 7 位人物 + 2 套方法，全部字段齐全、出处为 GitHub 且为 MIT、正文不含链接、长度受限 |
+| 选择非法/过多会被拒绝 | 同上 `normalize` 用例与 `PersonaControllerTests.test_too_many_cards_and_bad_payloads_are_refused` | 未知 id 丢弃、重复去重、超过 3 张返回「最多同时参考 3 张卡片」 |
+| 卡片只进入起草请求 | `test_cards_travel_with_the_drafting_request_only` | 起草 material.writing_style 含卡片；判断请求 state 不含「童锦程」 |
+| 卡片不破坏失败降级 | `test_draft_failure_keeps_judgment_with_cards_selected` | 起草失败仍保留七项判断，警告不含密钥 |
+| 选择持久化且不动凭证 | `PersonaStoreTests` | `config.json` 的 personas 归一化为「id,id」；重新加载保留；清空后为空串 |
+| 卡片出处可打开且受限 | `test_catalog_and_source_link` | 只允许卡片自带的 GitHub 地址，非法 id 报错 |
+| 界面可用 | `--demo` 合成截图 + QtWebEngine JS 交互探针 | 工作台「参考」chip 随选择更新为 3 张、弹窗/抽屉共用同一组卡片、超限有提示、无 JS 错误 |
+| 装机版可用 | 安装目录 `ChatBot.exe --self-test-report` 与 `--demo --screenshot` | 14 项离线自检通过（含 qt_webengine_import、frozen_model_worker），界面渲染正常，`data/` 未改动 |
+
+命令：
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests
+.\.venv\Scripts\python.exe -m unittest tests.test_personas -v
+.\.venv\Scripts\python.exe scripts/smoke_chatbot.py --output work/chatbot-ui
+.\.venv\Scripts\python.exe scripts/check_secrets.py --tree .
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -OutputDirectory outputs/build-2.7.0
+```
+
+本轮结果：498 项单元测试通过（2 项平台条件跳过，含新增 12 项 persona 用例）；14 项原生 UI 检查通过且无 JavaScript 错误；源码扫描 221 个文件 0 发现；构建产物的 14 项离线自检通过。
+
+未验证：付费模型下的实际生成质量（卡片是否真的更像那种语气，只做了提示词层面的注入验证）、真实联系人对话与自动发送、macOS 构建。
+
 # ChatBot 2.6.0 验证记录
 
 本轮用用户提出的“启动可用、统一命名、前后端优化”作为验收目标。全部模型验证使用本机 HTTP 模拟服务，未访问收费模型、未向微信联系人发送消息。

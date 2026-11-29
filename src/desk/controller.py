@@ -38,6 +38,7 @@ from .reply_history import ReplyHistory
 from .session_profiles import SessionProfiles
 from .stickers import DESCRIBE_PROMPT, StickerNotes, fetch_sticker
 from core.style import style_prompt
+from core import personas as persona_library
 
 AUTO_DISCLOSURE = '（以上内容为ChatBot生成）'
 # backlog.prefilter 的拒绝原因 → 自动回复记录里的可读说明
@@ -1651,6 +1652,7 @@ class Controller(QObject):
                 'my_style': {'learned': bool(self.my_style.get('profile')), 'enabled': self.my_style.get('enabled', True) is not False,
                              'sample_count': self.my_style.get('sample_count', 0), 'learned_at': self.my_style.get('learned_at'),
                              'busy': self.style_busy},
+                'personas': self._personas_public(),
                 'updates': copy.deepcopy(self.update_state),
                 'version': VERSION, 'capabilities': capabilities(), 'model_profile':profile_for(self.store.config.get('model_name'))}
 
@@ -2123,6 +2125,8 @@ class Controller(QObject):
             self.pending_manual = True
             self._run_pending()
             return {'success': True}
+        if method.startswith('personas_'):
+            return self._personas(method, params)
         if method.startswith('memory_') or method.startswith('reply_history') or method == 'fill_history_reply':
             return self._memory_and_history(method, params)
         if method.startswith('session_profile') or method.startswith('style_'):
@@ -2595,6 +2599,11 @@ class Controller(QObject):
         style_text = style_prompt(self.my_style)
         if style_text:
             cfg['style'] = (str(cfg.get('style') or '') + '\n' + style_text).strip()
+        # 参考人物只用于用户手动发起的这一轮：无人值守的自动回复保持本人语气，
+        # 避免在真人对话里替用户换成别人的人设。
+        persona_text = '' if self.auto_running_trigger else self._persona_text()
+        if persona_text:
+            cfg['style'] = (str(cfg.get('style') or '') + '\n' + persona_text).strip()
         regen = self.regen_requests.pop(ident, None) if manual else None
         previous = None
         if regen:
@@ -2779,6 +2788,49 @@ class Controller(QObject):
             if sid != self.live_id or self.status['capture'] != 'live':
                 raise ValueError('当前微信会话与这条回复所属会话不一致，请切回原会话。')
             return self.pool.submit(self.capture.fill, text, session['title'])
+        raise ValueError('不支持的操作。')
+
+    def _personas_public(self):
+        selected = persona_library.normalize(self.store.config.get('personas'))
+        return {'selected': selected, 'labels': persona_library.labels(selected),
+                'max': persona_library.MAX_SELECTED}
+
+    def _persona_text(self):
+        try:
+            return persona_library.prompt_block(self.store.config.get('personas'))
+        except Exception:
+            return ''
+
+    def _personas(self, method, params):
+        if method == 'personas_catalog':
+            state = persona_library.public_state(self.store.config.get('personas'))
+            return {**state, 'groups': [{'id': key, 'label': label} for key, label in persona_library.GROUPS]}
+        if method == 'personas_select':
+            raw = params.get('ids')
+            if raw is None:
+                raw = []
+            if not isinstance(raw, list):
+                raise ValueError('参考人物的选择格式不正确。')
+            picked = []
+            for item in raw:
+                ident = str(item or '').strip()
+                if ident in persona_library.BY_ID and ident not in picked:
+                    picked.append(ident)
+            if len(picked) > persona_library.MAX_SELECTED:
+                raise ValueError(f'最多同时参考 {persona_library.MAX_SELECTED} 张卡片，请先取消一张。')
+            wanted = persona_library.normalize(picked)
+            self.store.set_personas(wanted)
+            self.emit()
+            return {'success': True, **self._personas_public()}
+        if method == 'personas_source':
+            item = persona_library.BY_ID.get(str(params.get('id') or ''))
+            if not item:
+                raise ValueError('没有这张卡片。')
+            url = str(item['source'].get('url') or '')
+            if not url.startswith('https://github.com/'):
+                raise ValueError('这张卡片没有可打开的出处链接。')
+            QDesktopServices.openUrl(QUrl(url))
+            return {'success': True, 'url': url}
         raise ValueError('不支持的操作。')
 
     def _profile_and_style(self, method, params):

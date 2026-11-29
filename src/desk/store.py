@@ -31,6 +31,8 @@ DEFAULTS = {
     # 自动分析：范围（所有会话 / 只分析我选的）、对方来消息后等我多久没回再分析（秒）、
     # 对方连发几条就不等直接分析（0 = 不按条数）。
     'auto_analyze_scope': 'all', 'auto_analyze_wait': 0, 'auto_analyze_count': 0,
+    # 起草回复时参考的高情商人物/方法卡片，存内置 id，逗号分隔。
+    'personas': '',
 }
 SECRETS = ('api_key', 'reply_api_key', 'weflow_token', 'vision_api_key', 'stt_api_key', 'work_api_key')
 
@@ -184,6 +186,8 @@ class Store:
             config['debounce_ms'] = min(10000, max(400, int(config['debounce_ms'])))
             if config['auto_analyze_scope'] not in ('all', 'selected'):
                 raise ValueError('自动分析范围无效。')
+            from core.personas import normalize as normalize_personas
+            config['personas'] = ','.join(normalize_personas(str(config.get('personas') or '')))
             config['auto_analyze_wait'] = min(1800, max(0, int(config['auto_analyze_wait'])))
             config['auto_analyze_count'] = min(20, max(0, int(config['auto_analyze_count'])))
             for key in ('auto_analyze', 'save_history', 'always_on_top', 'media_allow_cloud', 'stickers_auto', 'updates_auto'):
@@ -234,6 +238,14 @@ class Store:
             if not self.config['save_history']:
                 (self.directory / 'history.json').unlink(missing_ok=True)
             return self.public_config()
+
+    def set_personas(self, ids):
+        """只改「参考人物」这一项：不重新校验模型配置，也不碰凭证。"""
+        from core.personas import normalize as normalize_personas
+        with self.lock:
+            self.config['personas'] = ','.join(normalize_personas(ids))
+            _atomic(self.directory / 'config.json', self.config)
+            return self.config['personas']
 
     def _save_kb(self):
         _atomic(self.directory / 'knowledge.json', {'notes': self.notes, 'contacts': self.contacts})

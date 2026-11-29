@@ -59,8 +59,8 @@
   let renderQueued = false, experience = null, workbench = null, relationships = null, lastWorkspaceKey = null;
   let drawerTab = null, lastDrawerKey = null, drawerTimer = null, shell = null, memoryRevision = 0;
   let timelineView = null, drawerReturnFocus = null;
-  const drawerTabs = [['settings', '模型'], ['auto-reply', '自动回复'], ['memory', '记忆'], ['appearance', '外观']];
-  const blank = () => ({ config: { base_url: '', model_name: '', has_api_key: false, reply_model: '', reply_base_url: '', has_reply_api_key: false, relationship: '朋友', style: '自然简洁', auto_analyze: true, context_limit: 30, save_history: false, always_on_top: false, source: 'ocr', weflow_url: 'http://127.0.0.1:5031', weflow_has_token: false, debounce_ms: 1800 }, status: { capture: 'idle', analysis: 'idle', detail: '等待开始读取微信', last_error: '', source: 'ocr', connected: false }, auto_reply: { enabled: false, paused: false, status: 'off', detail: '', allowlist: [], group_mode: 'mention_only', debounce_seconds: 4, cooldown_seconds: 45, hourly_limit: 8, daily_limit: 40, sent_hour: 0, sent_day: 0, recent: [] }, sessions: [], current_session: null, analysis: null, notes: [], contacts: [], version: '2.6.1' });
+  const drawerTabs = [['settings', '模型'], ['auto-reply', '自动回复'], ['memory', '记忆'], ['personas', '人物'], ['appearance', '外观']];
+  const blank = () => ({ config: { base_url: '', model_name: '', has_api_key: false, reply_model: '', reply_base_url: '', has_reply_api_key: false, relationship: '朋友', style: '自然简洁', auto_analyze: true, context_limit: 30, save_history: false, always_on_top: false, source: 'ocr', weflow_url: 'http://127.0.0.1:5031', weflow_has_token: false, debounce_ms: 1800 }, status: { capture: 'idle', analysis: 'idle', detail: '等待开始读取微信', last_error: '', source: 'ocr', connected: false }, auto_reply: { enabled: false, paused: false, status: 'off', detail: '', allowlist: [], group_mode: 'mention_only', debounce_seconds: 4, cooldown_seconds: 45, hourly_limit: 8, daily_limit: 40, sent_hour: 0, sent_day: 0, recent: [] }, sessions: [], current_session: null, analysis: null, notes: [], contacts: [], personas: { selected: [], labels: [], max: 3 }, version: '2.7.0' });
   currentState = blank();
   const configured = () => currentState.config.has_api_key && currentState.config.base_url && currentState.config.model_name;
   const live = () => ['live', 'searching'].includes(currentState.status.capture);
@@ -152,7 +152,8 @@
     if (!force && drawerTab === 'settings') return;
     const key = drawerTab === 'auto-reply' ? JSON.stringify({ a: currentState.auto_reply, s: currentState.current_session?.id || null, c: currentState.status.capture })
       : drawerTab === 'appearance' ? JSON.stringify(currentState.appearance || {})
-      : drawerTab === 'memory' ? `memory:${memoryRevision}:${currentState.memory_auto}:${JSON.stringify(currentState.my_style || {})}` : 'settings';
+      : drawerTab === 'memory' ? `memory:${memoryRevision}:${currentState.memory_auto}:${JSON.stringify(currentState.my_style || {})}`
+      : drawerTab === 'personas' ? `personas:${JSON.stringify(currentState.personas || {})}:${JSON.stringify(currentState.my_style || {})}` : 'settings';
     if (!force && key === lastDrawerKey) return;
     const drawer = $('#drawer'), sameTab = drawer.dataset.tab === drawerTab, scroll = sameTab ? $('.drawer-body', drawer)?.scrollTop || 0 : 0;
     const openDetails = sameTab ? [...drawer.querySelectorAll('details[data-fold]')].filter(d => d.open).map(d => d.dataset.fold) : [];
@@ -165,7 +166,7 @@
     }
     const head = append(el('div', 'drawer-head'), el('h2', '', '设置'), iconButton('关闭设置', 'close', closeDrawer));
     const body = el('div', 'drawer-body');
-    body.append(drawerTab === 'settings' ? settings() : drawerTab === 'auto-reply' ? experience.renderAutoReply() : drawerTab === 'memory' ? memoryTab() : experience.renderAppearance());
+    body.append(drawerTab === 'settings' ? settings() : drawerTab === 'auto-reply' ? experience.renderAutoReply() : drawerTab === 'memory' ? memoryTab() : drawerTab === 'personas' ? personaTab() : experience.renderAppearance());
     const c = currentState.config;
     const update = button(currentState.updates?.status === 'available' ? '发现新版本' : '检查更新', 'refresh', showUpdates, 'small ghost');
     update.id = 'check-updates';
@@ -215,7 +216,7 @@
   function render(force = false) {
     renderChrome();
     renderDrawer(force);
-    const workspaceKey = JSON.stringify({ compact, configured: Boolean(configured()), source: currentState.config.source, session: currentState.current_session, analysis: currentState.analysis, capture: currentState.status.capture, analyzing: currentState.status.analysis, error: currentState.status.last_error, auto: currentState.auto_reply, memory: currentState.memory_count, history: currentState.reply_history_count, profile: currentState.session_profile, due: currentState.analysis_due_at });
+    const workspaceKey = JSON.stringify({ compact, configured: Boolean(configured()), source: currentState.config.source, session: currentState.current_session, analysis: currentState.analysis, capture: currentState.status.capture, analyzing: currentState.status.analysis, error: currentState.status.last_error, auto: currentState.auto_reply, memory: currentState.memory_count, history: currentState.reply_history_count, profile: currentState.session_profile, due: currentState.analysis_due_at, persona: currentState.personas });
     // Catalog warming/import progress must not rebuild chat bubbles or interrupt audio.
     if (!force && workspaceKey === lastWorkspaceKey) return;
     const main = $('#main'); const oldScroll = main.scrollTop;
@@ -269,6 +270,7 @@
     const analysis = s.analysis?.session_id === current?.id ? s.analysis : null;
     if (compact) assistant.append(append(el('div', 'compact-session'), sessionSwitch(current)));
     assistant.append(judgmentStrip(analysis, current, busy));
+    assistant.append(personaStrip());
     if (analysis?.warning) assistant.append(notice(analysis.warning, 'warn'));
     assistant.append(replies(analysis, current, busy));
     if (!chat.parentNode) grid.append(chat);
@@ -540,6 +542,106 @@
       holder.append(memoryAutoSwitch(view.auto, refresh), mine, styleBlock(refresh), people);
     };
     const refresh = async () => { await draw(); sync().catch(() => {}); };
+    draw().catch(err => holder.replaceChildren(notice(errorText(err), 'error')));
+    return root;
+  }
+
+
+  // ---- 参考人物（内置高情商卡片） ---------------------------------------------
+  const personaSelected = () => currentState.personas?.selected || [];
+  async function setPersonas(ids) { await rpc('personas_select', { ids }); await sync(); }
+  function personaToggle(item, refresh) {
+    const selected = personaSelected().includes(item.id), max = currentState.personas?.max || 3;
+    const b = button(selected ? '已参考' : '参考', selected ? 'check' : 'plus', async () => {
+      const ids = personaSelected().filter(id => id !== item.id);
+      if (!selected) {
+        if (ids.length >= max) throw new Error('最多同时参考 ' + max + ' 张卡片，先取消一张。');
+        ids.push(item.id);
+      }
+      await setPersonas(ids);
+      toast(selected ? '不再参考「' + item.name + '」' : '已加上「' + item.name + '」：重新分析或换一批时按这个风格写');
+      if (refresh) await refresh();
+    }, 'small' + (selected ? ' primary' : ' ghost'), !available());
+    b.setAttribute('aria-pressed', String(selected));
+    return b;
+  }
+  function personaCard(item, refresh) {
+    const selected = personaSelected().includes(item.id);
+    const card = el('article', 'persona-card' + (selected ? ' selected' : ''));
+    card.append(append(el('div', 'persona-card-head'),
+      append(el('div', 'persona-card-copy'), el('h3', '', item.name), el('span', 'persona-role', item.role || '')),
+      personaToggle(item, refresh)));
+    card.append(el('p', 'persona-tagline', item.tagline || ''));
+    const tags = el('div', 'persona-tags');
+    for (const scene of item.scenes || []) tags.append(el('span', 'persona-tag', scene));
+    if (tags.childNodes.length) card.append(tags);
+    const details = el('details', 'persona-more');
+    details.append(el('summary', '', '看提示词和出处'));
+    details.append(el('p', 'persona-prompt', item.prompt || ''));
+    const source = item.source || {};
+    details.append(append(el('p', 'field-hint persona-source'),
+      (source.title || '内置卡片') + (source.license ? '（' + source.license + ' 许可）' : '')),
+      button('打开原始仓库', 'link', () => rpc('personas_source', { id: item.id }), 'small ghost', !available()));
+    card.append(details);
+    return card;
+  }
+  function personaGroups(catalog, refresh) {
+    const host = el('div', 'persona-groups');
+    const groups = catalog.groups?.length ? catalog.groups : [{ id: 'persona', label: '人物' }, { id: 'method', label: '方法' }];
+    for (const group of groups) {
+      const items = (catalog.catalog || []).filter(item => item.group === group.id);
+      if (!items.length) continue;
+      const section = append(el('section', 'persona-group'), el('h3', 'persona-group-title', group.label));
+      for (const item of items) section.append(personaCard(item, refresh));
+      host.append(section);
+    }
+    return host;
+  }
+  function personaSummary(catalog, refresh) {
+    const box = el('div', 'persona-summary'), labels = catalog.labels || [];
+    box.append(el('span', 'persona-summary-label', labels.length
+      ? '已参考 ' + labels.length + '/' + (catalog.max || 3) + '：' + labels.join('、')
+      : '还没选卡片：只用你自己的语气起草'));
+    if (labels.length) box.append(button('全部取消', 'close', async () => { await setPersonas([]); toast('已恢复只用自己的语气'); if (refresh) await refresh(); }, 'small ghost', !available()));
+    return box;
+  }
+  function personaStrip() {
+    const strip = el('section', 'persona-strip'); strip.setAttribute('aria-label', '参考人物');
+    const labels = currentState.personas?.labels || [];
+    strip.append(el('span', 'persona-strip-label', '参考'));
+    if (!labels.length) strip.append(el('span', 'persona-pill muted', '我自己的语气'));
+    else for (const name of labels) strip.append(el('span', 'persona-pill active', name));
+    strip.append(button(labels.length ? '换人物' : '加人物', 'spark', () => openPersonaPicker(), 'small ghost', !available()));
+    const learned = currentState.my_style?.learned && currentState.my_style?.enabled !== false;
+    strip.append(el('span', 'persona-strip-hint', labels.length
+      ? (learned ? '和「我的说话方式」一起用' : '想更像你：去「记忆」学一下说话方式')
+      : '挑一张高情商卡片，和你的聊天记录一起交给模型'));
+    strip.title = '选中的卡片会在生成回复时一起交给模型：只影响说法和分寸，不改事实；自动回复不用卡片。';
+    return strip;
+  }
+  async function openPersonaPicker() {
+    const dialog = $('#editor');
+    const draw = async () => {
+      const catalog = await rpc('personas_catalog');
+      const scroll = $('.persona-dialog-body', dialog)?.scrollTop || 0;
+      dialog.replaceChildren(); dialog.className = 'dialog persona-dialog';
+      dialog.append(append(el('div', 'memory-head'), append(el('div'), el('div', 'eyebrow', '参考人物'), el('h2', '', '借他们的分寸，写我的回复')), iconButton('关闭', 'close', () => dialog.close())));
+      const body = el('div', 'memory-dialog-body persona-dialog-body');
+      body.append(el('p', 'field-hint', '最多同时选 ' + (catalog.max || 3) + ' 张。卡片只把思路和语气交给模型，事实、时间、承诺仍以聊天记录为准；自动回复不用卡片，保持你本人的口吻。'));
+      body.append(personaSummary(catalog, draw), personaGroups(catalog, draw));
+      dialog.append(body); body.scrollTop = scroll;
+    };
+    await draw(); if (!dialog.open) dialog.showModal();
+    requestAnimationFrame(() => { if (document.activeElement?.closest('.memory-head')) document.activeElement.blur(); });
+  }
+  function personaTab() {
+    const root = el('section', 'page persona-page'), holder = el('div', 'persona-holder');
+    root.append(el('p', 'field-hint persona-intro', '这些卡片来自 GitHub 上公开的「人格蒸馏」开源项目（MIT 许可，出处见每张卡），ChatBot 重新整理成短卡：7 位高情商人物 + 2 套方法。选中后，生成回复时卡片会和你的聊天记录、「我的说话方式」一起交给模型。'), holder);
+    const draw = async () => {
+      const catalog = await rpc('personas_catalog');
+      holder.replaceChildren(personaSummary(catalog, draw), personaGroups(catalog, draw),
+        el('p', 'field-hint', '自动回复不会用这些卡片：无人值守时保持你本人的口吻。'));
+    };
     draw().catch(err => holder.replaceChildren(notice(errorText(err), 'error')));
     return root;
   }
@@ -858,7 +960,20 @@
       mine: [{ title: '从自己的兴趣切入摄影', opener: '我最近在练习用照片讲故事，你觉得方案里放一组实拍场景怎么样？', reason: '合成示例：用户补充了摄影兴趣。', evidence_ids: [], grounded: false }]
     }, context_window: { days: 7, start: Date.now()/1000-7*86400, end: Date.now()/1000, message_count: 87, media_count: 2, complete: true, source: 'demo' }, best_index: 0, usage: null, latency_ms: 1840, updated_at: new Date().toISOString(), warning: '' };
   }
+
   let demoMemory, demoHistory, demoProfiles = {}, demoStyle = null;
+  const DEMO_PERSONAS = [
+    { id: 'tongjincheng', name: '童锦程', role: '深情祖师爷 · 直球真诚派', group: 'persona', tagline: '把话说直，同时给对方一个体面的理由；不讨好，也不考验人。', scenes: ['恋爱', '暧昧', '朋友'], source: { title: '童锦程视角 Skill（hotcoffeeshake）', url: 'https://github.com/hotcoffeeshake/tong-jincheng-skill', license: 'MIT' }, prompt: '【童锦程｜深情祖师爷】\n怎么看：不确定对方喜不喜欢你，就当不喜欢。\n怎么说：句子短，一句一顿，先给结论再举例子。\n示例：合成演示用的短卡。' },
+    { id: 'caikangyong', name: '蔡康永', role: '说话之道 · 温柔体面', group: 'persona', tagline: '态度要清楚，语气可以软；把无谓的胜利让出去，把真正的底线留下来。', scenes: ['婉拒', '客户', '长辈'], source: { title: '蔡康永沟通处世 Skill（Raymondhou0917）', url: 'https://github.com/Raymondhou0917/kangyongcai-skill', license: 'MIT' }, prompt: '【蔡康永｜说话之道】\n先接处境，再说决定，再给一个做得到的替代方案。合成演示用短卡。' },
+    { id: 'hejiong', name: '何炅', role: '救场 · 照顾所有人', group: 'persona', tagline: '不当众戳破，先给台阶；让在场每个人都不难堪。', scenes: ['群聊', '圆场', '安慰'], source: { title: '高情商沟通技能集（Asaceoo）', url: 'https://github.com/Asaceoo/gaoqiangshang-skills', license: 'MIT' }, prompt: '【何炅｜救场与照顾】\n接住情绪，把台阶递过去，轻巧带过。合成演示用短卡。' },
+    { id: 'renqing', name: '人情世故', role: '方法 · 中国语境的分寸', group: 'method', tagline: '不失礼、不吃亏、不把关系搞僵，事情还能往前走。', scenes: ['领导', '长辈', '拒绝'], source: { title: '人情世故 Skill（IvyYang1999）', url: 'https://github.com/IvyYang1999/renqing-shigu-skill', license: 'MIT' }, prompt: '【人情世故】\n接住 → 转向 → 给台阶 → 收口。合成演示用短卡。' },
+  ];
+  let demoPersonaIds = ['tongjincheng'];
+  function demoPersonaState() {
+    const labels = demoPersonaIds.map(id => (DEMO_PERSONAS.find(p => p.id === id) || {}).name).filter(Boolean);
+    return { selected: demoPersonaIds.slice(), labels, max: 3 };
+  }
+
   function demoMemoryCounts() {
     const sid = demoSnapshot.current_session?.id;
     demoSnapshot.memory_count = (demoMemory.sessions[sid]?.items || []).length; demoSnapshot.memory_auto = demoMemory.auto;
@@ -866,6 +981,7 @@
     demoSnapshot.session_profile = { goal: '', context: '', auto_analyze: false, ...(demoProfiles[sid] || {}) };
     demoSnapshot.auto_analyze_selected = Object.entries(demoProfiles).filter(([, p]) => p.auto_analyze).map(([id]) => ({ session_id: id, title: demoSnapshot.sessions.find(s => s.id === id)?.title || id }));
     demoSnapshot.my_style = { learned: Boolean(demoStyle), enabled: demoStyle?.enabled !== false, sample_count: demoStyle?.sample_count || 0, learned_at: demoStyle?.learned_at || null, busy: false };
+    demoSnapshot.personas = demoPersonaState();
   }
   function demoMemoryRequest(method, params) {
     const sid = params.session_id, now = Date.now() / 1000;
@@ -921,6 +1037,9 @@
     if (method === 'transcribe_voice' || method === 'analyze_image') { const m = demoSnapshot.current_session?.messages.find(m => m.id === params.message_id); if (!m) throw new Error('演示消息未找到。'); if (method === 'transcribe_voice') m.transcript = '我想说的是，今晚我们主要看看开头的案例，十几分钟就好。'; else m.image_description = '演示图片：青绿色山峦与落日，用来测试图片消息的展示和分析入口。'; setState(structuredClone(demoSnapshot)); return { transcript: m.transcript, description: m.image_description }; }
     if (method === 'test_connection') return { success: true, message: '演示连接已通过。这是模拟结果，未请求任何模型服务。', mode: 'demo', generation_available: true };
     if (method.startsWith('memory_') || method.startsWith('reply_history') || method === 'fill_history_reply' || method.startsWith('session_profile') || method.startsWith('style_')) return demoMemoryRequest(method, params);
+    if (method === 'personas_catalog') return { ...demoPersonaState(), catalog: structuredClone(DEMO_PERSONAS), groups: [{ id: 'persona', label: '人物' }, { id: 'method', label: '方法' }] };
+    if (method === 'personas_select') { demoPersonaIds = (Array.isArray(params.ids) ? params.ids : []).filter(id => DEMO_PERSONAS.some(p => p.id === id)).slice(0, 3); demoSnapshot.personas = demoPersonaState(); setState(structuredClone(demoSnapshot)); return { success: true, ...demoSnapshot.personas }; }
+    if (method === 'personas_source') return { success: true, url: 'https://github.com/hotcoffeeshake/tong-jincheng-skill' };
     if (method === 'save_config') { const c = { ...params.config }; for (const [secret, flag] of [['api_key', 'has_api_key'], ['reply_api_key', 'has_reply_api_key'], ['weflow_token', 'weflow_has_token'], ['work_api_key', 'has_work_api_key']]) { if (c[secret]) c[flag] = true; delete c[secret]; } Object.assign(demoSnapshot.config, c); }
     else if (method === 'start_capture') { demoSnapshot.status.capture = 'live'; if (demoSnapshot.current_session?.source === 'ocr') demoSnapshot.current_session.active = true; }
     else if (method === 'pause_capture') { demoSnapshot.status.capture = 'paused'; if (demoSnapshot.current_session) demoSnapshot.current_session.active = false; }

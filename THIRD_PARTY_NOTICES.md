@@ -27,3 +27,16 @@ macOS credential storage uses `keyring` (MIT) with its system Keychain backend. 
 ## Native libraries
 
 OpenCV (Apache-2.0) and its platform-specific native dependencies are bundled by its official wheels. Their `LICENSE` and `LICENSE-3RD-PARTY` files are included with the runtime licenses. On macOS, the replaceable GnuTLS library (LGPL-2.1-or-later) includes public cryptographic self-test vectors. The distribution audit recognizes only complete vectors with reviewed SHA-256 values in that specific native library; other private-key payloads remain rejected. The vectors were compared with [GnuTLS upstream self-tests](https://github.com/gnutls/gnutls/blob/99189278b2938188607e7d0d20bc80cc29b16a9d/lib/crypto-selftests-pk.c). No user credential is accepted through this rule.
+
+## 参考人物卡片（人格蒸馏 Skill）
+
+「人物」页内置的 9 张卡片是从下列公开开源项目（均为 MIT 许可）的公开提示词与调研笔记里**重新整理**的短卡，不是原文照搬，也不包含任何真人聊天记录、肖像或隐私数据。卡片只描述可迁移的思路、句式与分寸；卡片内的例句是按该语气另写的示范，不是本人原话。程序不扮演这些人物，提示词明确要求不自称是本人、不提名字、不堆口头禅。
+
+- 童锦程视角 Skill — https://github.com/hotcoffeeshake/tong-jincheng-skill （MIT，Copyright (c) 2026 hotcoffeeshake）
+- 蔡康永沟通处世 Skill — https://github.com/Raymondhou0917/kangyongcai-skill （MIT，Copyright (c) 2026 Raymond Hou）
+- 高情商沟通技能集（何炅、黄渤、汪涵、贾玲相关章节）— https://github.com/Asaceoo/gaoqiangshang-skills （MIT，Copyright (c) 2026 Asaceoo）
+- 名人视角 Skills（郭德纲）— https://github.com/konglong87/hall-of-fame （MIT，Copyright (c) 2026 恐龙创新部）
+- 人情世故 Skill — https://github.com/IvyYang1999/renqing-shigu-skill （MIT，Copyright (c) 2026 Ivy Yang）
+- 情圣 · 社交表达与恋爱教练 Skill — https://github.com/tomwong001/qingsheng-skill （MIT，Copyright (c) 2026 tomwong001 and qingsheng-skill contributors）
+
+这些项目与其涉及的人物无隶属、授权或背书关系；ChatBot 也不代表任何被参考的人物。用户自行决定是否参考、如何修改和是否发送。

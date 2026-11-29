@@ -19,7 +19,7 @@ ChatBot 是本地桌面应用：PySide6 提供窗口与事件循环，QtWebEngin
 - `src/desk/tasks.py`：可终止的模型子进程与限额后台任务。
 - `src/desk/store.py`、`local_account.py`：配置、加密凭证及本机只读连接。
 - `src/desk/wechat_sqlcipher.py`、`wechat_db_source.py`：只读 SQLCipher 数据来源。
-- `src/core/`：模型协议、上下文整理、回复候选、记忆和说话方式处理。
+- `src/core/`：模型协议、上下文整理、回复候选、记忆、说话方式和内置参考人物卡片（`personas.py`）。
 
 ## 设计边界
 

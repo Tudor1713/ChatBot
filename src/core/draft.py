@@ -22,6 +22,7 @@ topics 必须包含三个方向：missed=最近7天提过但遗漏、没有展�
 兴趣只是推测时必须在 reason 写“可能”；没有依据时明确写“待确认”，用开放式问法，不能把虚构兴趣、经历或约定当事实。图片/语音只有类型占位时，不猜内容。
 像真人发微信：短、自然、口语化；模仿用户最近的用词和标点。五条是同一个人不同表达，不要固定成温暖版/负责版/行动版。
 writing_style 里如有「模仿我的说话方式」，五条都要照它的句子长短、语气词、标点和分寸来写，读起来像本人发的。
+writing_style 里如有「参考以下N张卡片」，那只是借这些人的思路和分寸：不要自称是他们，不要提名字，不要堆口头禅或名句，事实和承诺仍只依据聊天记录；卡片与「模仿我的说话方式」冲突时，句子长短和用词听我的，待人分寸听卡片。
 background 里如有「这段聊天我的目的」，回复先接住对方这句话，再自然地朝目的推进一小步；不要每条都硬拐，也不能为达目的编造事实或许诺。
 不总结复述对方的话，不写首先其次总之，不堆砌亲/您/加油哦，不每次都承诺行动，不无端反问。
 背景中的关系、联系人备注、记忆、知识笔记是给定事实，必须与它们一致；记忆用来理解对方、避开雷区，不要逐条复述。缺少的事实要保留不确定，不能编造回忆、日期、地点、承诺或已完成的事。
@@ -66,7 +67,7 @@ def parse_candidates(response: dict) -> list[str]:
 def _draft_response(route: Route, state: dict, style: str = "", timeout: float = 20.0) -> dict:
     samples = [m["text"] for m in state["chat"]["messages"] if m["from"] == "me" and len(m["text"]) <= 60 and "http" not in m["text"]][-12:]
     material = dict(state)
-    material["writing_style"] = str(style or "")[:4000]
+    material["writing_style"] = str(style or "")[:6000]
     material["my_short_message_examples"] = samples
     payload=structured_options(route,{"model":route.model,"messages":[{"role":"system","content":SYSTEM_PROMPT},
         {"role":"user","content":json.dumps(material,ensure_ascii=False)}],"temperature":.7,"max_tokens":4608,"stream":False})
