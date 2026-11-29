@@ -23,7 +23,11 @@ class WeekEngineTests(unittest.TestCase):
         self.assertEqual(len(result['candidates']),5)
         self.assertEqual(len(result['topics']),3)
         self.assertEqual(result['best_index'],1)
-        self.assertTrue(all(len(s['chat']['messages'])==410 for s in seen))
+        judged=[s for s in seen if 'now' not in s];drafted=[s for s in seen if 'now' in s]
+        self.assertTrue(judged and drafted)
+        self.assertTrue(all(len(s['chat']['messages'])==410 for s in judged))
+        # 起草请求把整周拆成「更早」和「正在聊的这一段」，两者合起来仍是全部 410 条。
+        self.assertTrue(all(len(s['earlier'])+len(s['now']['messages'])==410 for s in drafted))
         self.assertEqual(result['context_window']['message_count'],410)
         self.assertEqual(result['topics']['their'][0]['evidence'][0]['text'],'合成2')
 

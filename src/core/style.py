@@ -66,5 +66,5 @@ def style_prompt(record) -> str:
     lines = ['模仿我的说话方式（从我以前发过的消息总结）：', str(record['profile'])[:1200]]
     examples = [str(e) for e in record.get('examples') or []][:12]
     if examples:
-        lines.append('我平时的原话举例：' + json.dumps(examples, ensure_ascii=False))
+        lines.append('我平时的原话举例（只学语气，内容别照搬）：' + json.dumps(examples, ensure_ascii=False))
     return '\n'.join(lines)
