@@ -1,0 +1,13 @@
+/* 开场：一层纸盖在界面上，影片在纸上放完，标志和名字缩回标题栏，纸再揭开。 */
+#opening { position: fixed; inset: 0; z-index: 9999; overflow: hidden; background: #f2ece0; cursor: default; user-select: none; }
+#opening .dusk { position: absolute; inset: 0; background: #01060c; opacity: 0; }
+#opening video { position: absolute; left: 50%; top: 50%; width: calc(max(100vw, 177.7778vh) + 3.5556px); height: calc(max(100vh, 56.25vw) + 2px); object-fit: fill; transform: translate(-50%, -50%); opacity: 0; }
+#opening .lockup { position: absolute; left: 0; top: 0; display: inline-flex; align-items: center; gap: 9px; font-family: var(--serif); font-size: 16px; font-weight: 600; letter-spacing: .01em; line-height: 1.6; color: #2b2621; white-space: nowrap; transform-origin: 0 0; opacity: 0; }
+#opening .lockup img { width: 22px; height: 22px; display: block; }
+#opening .lockup .dark { position: absolute; left: 0; top: 50%; margin-top: -11px; opacity: 0; }
+#opening .lockup span { opacity: 0; }
+html.in-opening .titlebar .brand { visibility: hidden; }
+html.in-opening .book, html.in-opening .first-card { opacity: 0; transform: translateY(12px); }
+html.pre-opening .book, html.pre-opening .first-card { will-change: opacity, transform; }
+html.in-opening.pre-opening .book, html.in-opening.pre-opening .first-card { opacity: .01; }
+html.after-opening .book, html.after-opening .first-card { transition: opacity var(--dur-3) var(--ease-out), transform 620ms var(--ease-out); }

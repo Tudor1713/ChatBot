@@ -68,8 +68,9 @@ class MaterialTests(unittest.TestCase):
     def test_full_chat_kept_with_readable_time(self):
         material = _material(self.state, '')
         self.assertEqual(len(material['earlier']), 30)
-        self.assertEqual(material['earlier'][-1]['id'], 'm29')
-        self.assertEqual(material['now']['messages'][0]['id'], 'm30')
+        self.assertEqual(material['earlier'][-1]['text'], '早上的话29')
+        self.assertEqual(material['now']['messages'][0]['text'], '你听说老周要跳槽了吗')
+        self.assertNotIn('id', material['earlier'][0])      # 编号只有翻记录找依据时才用得上
         self.assertNotIn('messages', material['chat'])
         self.assertEqual(material['chat']['relationship'], '朋友')
         messages = material['earlier']
@@ -114,7 +115,7 @@ class DraftRequestTests(unittest.TestCase):
 
         state = {'chat': {'relationship': '朋友', 'messages': week_rows(), 'latest_from': 'other'}}
         with patch('core.draft.post_json', fake):
-            candidates, _, _, _ = draft_bundle(Route('http://127.0.0.1:9/v1', 'synthetic', 'test', 'chat'), state, timeout=5)
+            candidates = draft_bundle(Route('http://127.0.0.1:9/v1', 'synthetic', 'test', 'chat'), state, timeout=5).candidates
         self.assertEqual(list(seen[0])[-1], 'now')
         self.assertNotIn('他说他要去北京工作', candidates)
         self.assertEqual(len(candidates), 4)
@@ -122,12 +123,42 @@ class DraftRequestTests(unittest.TestCase):
     def test_prompt_and_ranking_ask_to_move_forward(self):
         self.assertIn('now.my_lines', SYSTEM_PROMPT)
         self.assertIn('"said"', SYSTEM_PROMPT)
-        self.assertIn('只能放进 topics', SYSTEM_PROMPT)
+        self.assertIn('都不放进这五条', SYSTEM_PROMPT)
         self.assertIn('几句拼起来说都算重复', SYSTEM_PROMPT)
-        self.assertIn('不编我看过、做过、听说过的事', SYSTEM_PROMPT)
+        self.assertIn('不能编造我看过、做过、听说过、答应过的事', SYSTEM_PROMPT)
         self.assertIn('只学语气', SYSTEM_PROMPT)
         question = build_rank_question(['a', 'b'])
         self.assertIn('moves the conversation forward', question['best_reply']['instructions'])
+
+
+class AngleTests(unittest.TestCase):
+    """五条是五条不同的路：每条带上走法的名字，并先说清对方这句的意思。"""
+    def bundle(self, value):
+        with patch('core.draft.post_json', lambda *a, **k: {'choices': [{'message': {'content': json.dumps(value, ensure_ascii=False)}}]}):
+            return draft_bundle(Route('http://127.0.0.1:9/v1', 'synthetic', 'test', 'chat'),
+                                {'chat': {'messages': [row(0, 'other', '周六去不去', BASE)]}}, timeout=5)
+
+    def test_angles_and_reading_travel_with_the_replies(self):
+        result = self.bundle({'read': {'said': ['约周六'], 'say': '约你周六出门。', 'move': '先给准话'},
+                              'candidates': [{'angle': '先答应', 'text': '去'}, {'angle': '「换时间」', 'text': '晚一点行不'},
+                                             {'angle': '婉拒', 'text': '这周不方便'}]})
+        self.assertEqual(result.candidates, ['去', '晚一点行不', '这周不方便'])
+        self.assertEqual(result.angles, {'去': '先答应', '晚一点行不': '换时间', '这周不方便': '婉拒'})
+        self.assertEqual(result.read, {'say': '约你周六出门', 'move': '先给准话'})
+
+    def test_plain_strings_still_work_without_angles(self):
+        result = self.bundle({'candidates': ['去', '晚一点行不', '这周不方便']})
+        self.assertEqual((len(result.candidates), result.angles, result.read), (3, {}, {}))
+
+    def test_near_duplicates_inside_one_batch_are_removed(self):
+        result = self.bundle({'candidates': ['那我六点直接过去', '六点直接过去', '晚一点行不', '这周不方便', '就咱俩吗']})
+        self.assertEqual(len(result.candidates), 4)
+
+    def test_redo_is_its_own_field_and_cannot_be_cut_off_by_a_long_style(self):
+        state = {'chat': {'messages': [row(0, 'other', '在吗', BASE)]}}
+        material = _material(state, '风' * 9000, {'ask': '更短一点', 'last': ['好呀']})
+        self.assertEqual(material['redo'], {'ask': '更短一点', 'last': ['好呀']})
+        self.assertEqual(list(material)[-1], 'now')
 
 
 if __name__ == '__main__':

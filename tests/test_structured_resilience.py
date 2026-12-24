@@ -89,7 +89,7 @@ class DraftResilienceTests(unittest.TestCase):
         calls=[]
         def transport(route,payload,**kw):calls.append(payload);return next(values)
         with patch('core.draft.post_json',transport):
-            candidates,topics,usage,memory=draft_bundle(Route(ROUTE.url,ROUTE.model,'test','chat'),{'chat':{'messages':[]}},timeout=10)
+            candidates=draft_bundle(Route(ROUTE.url,ROUTE.model,'test','chat'),{'chat':{'messages':[]}},timeout=10).candidates
         self.assertEqual(len(candidates),5);self.assertEqual(len(calls),2)
         self.assertEqual(calls[0]['thinking'],{'type':'disabled'})
         self.assertGreaterEqual(calls[0]['max_tokens'],4096)

@@ -74,6 +74,28 @@ class ModelProcessTests(unittest.TestCase):
         self.assertTrue(result['success'])
         pipe.close.assert_called_once()
 
+    def test_partial_results_reach_the_listener_before_the_final_one(self):
+        config = {**self.config, 'model_name': 'jev-synthetic', 'reply_model': 'writer'}
+        future = self.tasks.submit('analyze', {'messages': [{'side': 'other', 'text': '在吗'}], 'config': config})
+        seen = []
+        self.tasks.listen(future, seen.append)
+        with self.assertRaises(RuntimeError):       # 合成服务不会判断也不会起草：最终报错，但任务照常收尾
+            future.result(timeout=15)
+        until = time.monotonic() + 5       # 登记在结果交出之后才清掉
+        while self.tasks.listeners and time.monotonic() < until:
+            time.sleep(.02)
+        self.assertEqual(self.tasks.listeners, {})
+
+    def test_worker_forwards_each_finished_step(self):
+        pipe = Mock()
+        def analyze(messages, config, on_partial=None):
+            on_partial({'candidates': ['a']})
+            return {'candidates': ['a'], 'risk': 1}
+        with patch('core.engine.analyze', analyze):
+            _model_job(pipe, 'analyze', {'messages': [], 'config': {}})
+        sent = [call.args[0] for call in pipe.send.call_args_list]
+        self.assertEqual(sent, [('partial', {'candidates': ['a']}), (True, {'candidates': ['a'], 'risk': 1})])
+
     def test_worker_failure_redacts_configured_credentials(self):
         pipe = Mock()
         with patch('core.engine.test_connection', side_effect=RuntimeError(self.config['api_key'])):

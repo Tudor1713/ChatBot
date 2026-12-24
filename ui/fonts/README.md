@@ -1,4 +1,4 @@
-# Bundled Chinese font
+# Bundled fonts
 
 The interface uses **Noto Sans SC**, a variable sans-serif font covering Simplified Chinese, Latin and other supported scripts. Keeping the full font in the application makes rendering independent of Windows fallback font selection. No font request is made to an external server at runtime.
 
@@ -14,4 +14,13 @@ The interface uses **Noto Sans SC**, a variable sans-serif font covering Simplif
 
 The copyright notice and complete license are preserved in `OFL.txt`. This font is not covered by the application's MIT license and must retain its OFL notice when redistributed. No proprietary Windows font is bundled.
 
-The font binary is not stored in source Git. Run `python scripts/fetch_font.py` once to obtain it from the pinned upstream commit and verify the SHA-256 above. The build script does this automatically. Release packages include the verified file, so the application never needs to download fonts at runtime.
+## Headings and figures
+
+| File | Source | Changes | License |
+| --- | --- | --- | --- |
+| `NotoSerifSC-600.woff2` | [Noto Serif SC](https://github.com/google/fonts/tree/main/ofl/notoserifsc) | weight fixed at 600, characters limited to GB2312 and common punctuation | [SIL OFL 1.1](OFL.txt) |
+| `IBMPlexMono-400/500/600.woff2` | [IBM Plex Mono](https://github.com/IBM/plex) | Latin subset | [SIL OFL 1.1](OFL-IBMPlexMono.txt) |
+
+## Fetching the body font
+
+The Noto Sans SC binary is not stored in source Git. Run `python scripts/fetch_font.py` once to obtain it from the pinned upstream commit and verify the SHA-256 above. The build script does this automatically. Release packages include the verified file, so the application never needs to download fonts at runtime.

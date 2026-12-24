@@ -82,7 +82,9 @@ def main():
         report['checks'].append(name)
 
     try:
-        view.load(QUrl.fromLocalFile(str(ROOT / 'ui/index.html')))
+        url = QUrl.fromLocalFile(str(ROOT / 'ui/index.html'))
+        url.setQuery('intro=0')
+        view.load(url)
         view.show()
         wait("document.querySelectorAll('.message').length > 0")
         QTest.qWait(150)

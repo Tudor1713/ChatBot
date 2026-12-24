@@ -211,6 +211,76 @@ JUDGE_QUESTIONS: dict = {
 }
 
 
+# 同样的七个问题、同样的选项键，写给普通对话模型看：中文、短、直接说判据。
+# 上面的英文版留给按 decisions / systemone 协议作答的专用判断模型。
+JUDGE_BRIEF: dict = {
+    "literal_question": {
+        "type": "noul",
+        "instructions": "对方最新这句就是字面意思吗？通读整段再判断。带试探、讽刺、委屈、话里有话，或者冷淡短句其实在怪我，都不算字面。",
+    },
+    "true_intent": {
+        "type": "choice",
+        "instructions": "对方最新这句真正想要什么？语气和前后文比字面重要。",
+        "criteria": {
+            "confirm_you_care": "在试探我记不记得、上不上心，比如「又忘了吧」「那你说」。单纯要东西、定时间不算",
+            "vent_anger": "生气或委屈，主要想让我接住情绪；提分手、拉黑、别找我也算这个",
+            "request_action": "真要我现在做一件事、给个时间或给句准话",
+            "seek_explanation": "想知道为什么、怎么回事",
+            "casual_chat": "闲聊、分享、玩笑、轻松地约饭",
+            "close_topic": "心平气和地收尾：接受了、说定了、道谢了。说反话的「行吧，习惯了」不算",
+        },
+    },
+    "danger_level": {
+        "type": "score",
+        "instructions": "这段对话离吵架、伤感情有多近？看现在这一刻：已经和好就按和好算；最后通牒没收回就仍按高的算。",
+        "criteria": [
+            "闲聊玩笑，没有抱怨也没有催",
+            "轻轻调侃或小提醒，一笑就过",
+            "不带火气的小埋怨，仍在正常说事",
+            "看得出不高兴，提到被忘了、被晾着，但还给我机会",
+            "讽刺、冷淡短句，在试探我；敷衍就会升级",
+            "明着不高兴，说我不听、不在乎，要认真回应",
+            "很生气，在怪我，回错一句就会吵起来",
+            "最后一次警告，信任快没了",
+            "已经下了最后通牒：再有一次就分手、上报、不合作",
+            "正在决裂：说结束了、让我别回、删了我，或者正在爆发",
+        ],
+    },
+    "should_reply_now": {
+        "type": "noul",
+        "instructions": "我下一句该不该给实质内容（认具体的错、给准时间或方案、讲清事实、说出对方要我说的那件事）？要用的内容必须已经在聊天里：在就高；不在、得靠猜，或者对方已经收尾，就低。和现在几点无关。",
+    },
+    "best_action": {
+        "type": "choice",
+        "instructions": "下一步做什么最合适？对方要我说出以前的某件事、而聊天里看不出我记得，就选 check_history。",
+        "criteria": {
+            "check_history": "先去翻记录、核实，再表态",
+            "apologize": "为已经清楚的错认真道歉",
+            "give_commitment": "在冲突或工作压力下，给出对方要的承诺、期限",
+            "explain": "讲清发生了什么、为什么",
+            "acknowledge": "让对方知道我听见了、在意；闲聊也用这个",
+            "say_less": "少说，或者不再加话",
+            "make_plan": "没有冲突时商量时间、地点、安排",
+        },
+    },
+    "she_needs": {
+        "type": "choice",
+        "instructions": "对方此刻最需要我给什么？先看最新那句。",
+        "criteria": {
+            "apology": "一个认真的道歉，而且还没接受过",
+            "action": "具体的行动、时间、承诺，或把说好的事落实",
+            "explanation": "一个清楚的解释",
+            "care": "确认我记得、在听、在乎；说反话的「我习惯了」算这个",
+            "nothing": "不需要更多：真的接受了、聊得正高兴，或者让我别回",
+        },
+    },
+    "tension_resolved": {
+        "type": "noul",
+        "instructions": "紧张已经过去了吗？本来就没有紧张，或者对方明确接受、又开起玩笑，就高；讽刺、没得到回应的试探、没收回的通牒，就低。",
+    },
+}
+
+
 def normalize_messages(messages: list, keep: int = 30) -> list[dict]:
     """Normalize desktop and upstream inputs; do not guess unknown speakers."""
     cleaned = []
@@ -232,7 +302,10 @@ def normalize_messages(messages: list, keep: int = 30) -> list[dict]:
     return cleaned
 
 
-def judge_questions() -> dict:
+def judge_questions(brief: bool = False) -> dict:
+    """brief=True：发给普通对话模型的中文短版，键和选项与完整版一致。"""
+    if brief:
+        return copy.deepcopy(JUDGE_BRIEF)
     result = copy.deepcopy(JUDGE_QUESTIONS)
     for q in result.values():
         q["instructions"] += BACKGROUND_NOTE
@@ -265,11 +338,26 @@ def build_state(messages: list, relationship: str, keep: int = 10,
     return state
 
 
-def build_rank_question(candidates: list[str]) -> dict:
+RANK_KEYS = ("reply_a", "reply_b", "reply_c", "reply_d", "reply_e")
+
+RANK_BRIEF = (
+    "我该发哪一条？依次看：一，接得住对方最新这句和此刻的情绪，对得上之前说好的事；二，说到的事实都能在聊天或 background 里找到依据；"
+    "三，像真人随手发的，不端着、不啰嗦，不戳穿、不说教；四，能让对话往前走一步，不是复述双方刚说过的话，也没翻出已经聊过去的旧事。"
+    "需要我先去核实的事，宁可选说要去看一下的，不选装作记得的。"
+    "why 写选它的理由，十四字以内，直接说给我听，比如「先认下错，再给准话」。"
+    "flags 默认是空对象，只在两种情况下用它的键写明，十字以内：这条把聊天里没有的过去或现状说成了真的（比如「稿子快好了」「我上次带过了」）；"
+    "或者明显会让对方更不高兴。答应、给时间、讲条件、婉拒都是让我选的，不算问题，不要标。"
+)
+
+
+def build_rank_question(candidates: list[str], brief: bool = False) -> dict:
     """Build the best_reply choice question. criteria values stay in original Chinese."""
     if not 2 <= len(candidates) <= 5:
         raise ValueError("build_rank_question expects 2 to 5 candidate replies")
-    keys = ("reply_a", "reply_b", "reply_c", "reply_d", "reply_e")[:len(candidates)]
+    keys = RANK_KEYS[:len(candidates)]
+    if brief:
+        return {"best_reply": {"type": "choice", "instructions": RANK_BRIEF, "explain": True,
+                               "criteria": dict(zip(keys, candidates))}}
     return {
         "best_reply": {
             "type": "choice",

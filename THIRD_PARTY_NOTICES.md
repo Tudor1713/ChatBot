@@ -18,7 +18,7 @@ Some WeChat text payloads are Zstandard-compressed; `zstandard` (BSD-3-Clause, h
 
 ## Noto Sans SC
 
-The UI bundles unmodified Noto Sans SC from Google Fonts under SIL Open Font License 1.1. The copyright and complete license are preserved in `ui/fonts/OFL.txt`. Source, pinned checksum, and build-time download details are in `ui/fonts/README.md`. No proprietary Windows font is redistributed.
+The UI bundles unmodified Noto Sans SC from Google Fonts under SIL Open Font License 1.1. The copyright and complete license are preserved in `ui/fonts/OFL.txt`. Source, pinned checksum, and build-time download details are in `ui/fonts/README.md`. Headings use a weight-600 GB2312 subset of Noto Serif SC (same license) and figures use IBM Plex Mono (SIL OFL 1.1, `ui/fonts/OFL-IBMPlexMono.txt`). No proprietary Windows font is redistributed.
 
 ## macOS credentials and speech
 

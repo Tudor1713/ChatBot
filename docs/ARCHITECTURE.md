@@ -5,10 +5,12 @@ ChatBot 是本地桌面应用：PySide6 提供窗口与事件循环，QtWebEngin
 ## 前端
 
 - `ui/index.html`：离线资源入口和 CSP；聊天文本使用 textContent，固定本地图标才使用 innerHTML。
-- `ui/app.js`：单工作台、设置抽屉、候选回复、快捷键和 RPC。
+- `ui/app.js`：RPC、状态合并、窗口栏、小窗切换和快捷键；`ui/kit.js` 是各处共用的按钮、开关、对话框与轻提示。
+- `ui/talk.js` 左页（会话切换、消息、媒体），`ui/read.js` 右页（对这段话的解读、五条回复、话题、之前写过的）。
+- `ui/settings.js`、`auto.js`、`people.js`、`catalog.js`、`model-picker.js`：设置抽屉各页、自动回复、参考人物、会话目录、模型选择。
+- `ui/opening.js`、`opening.css`、`opening.webm`：开场影片。盖在界面上放，标志落进标题栏后移除；网址带 `intro=0` 时不建。影片工程在本机 `work/opening-film`，不进源码仓库。
 - `ui/timeline.js`：200 条初始窗口、按需展开、按 ID 复用消息 DOM；Qt 字段排序不影响内容比较。
-- `ui/experience.js`：会话选择、媒体、记忆及外观等交互。
-- `ui/paper.css`、`ui/minimal.css`：纸面风格与桌面/小窗布局。
+- `ui/theme.css`：字号、间距、颜色和动效变量（三种纸色）；`ui/app.css`：唯一的版面样式。
 
 ## 后端
 
@@ -19,6 +21,7 @@ ChatBot 是本地桌面应用：PySide6 提供窗口与事件循环，QtWebEngin
 - `src/desk/tasks.py`：可终止的模型子进程与限额后台任务。
 - `src/desk/store.py`、`local_account.py`：配置、加密凭证及本机只读连接。
 - `src/desk/wechat_sqlcipher.py`、`wechat_db_source.py`：只读 SQLCipher 数据来源。
+- `src/core/focus.py`、`recall.py`：从整段聊天里分出正在聊的这一段，并按话题找回更早的相关记录。
 - `src/core/`：模型协议、上下文整理、回复候选、记忆、说话方式和内置参考人物卡片（`personas.py`）。
 
 ## 设计边界

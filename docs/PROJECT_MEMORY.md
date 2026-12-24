@@ -1,8 +1,8 @@
 # ChatBot 工程检查点
 
-2026-11-29，2.7.1。本文件只记录工程事实，不保存私人路径、会话内容或凭证。
+2026-12-24，2.8.0。本文件只记录工程事实，不保存私人路径、会话内容或凭证。
 
-- Windows 桌面应用：Python/PySide6 + 本地 QtWebEngine/QtWebChannel；当前界面为单工作台和模型/自动回复/记忆/外观四个设置页。
+- Windows 桌面应用：Python/PySide6 + 本地 QtWebEngine/QtWebChannel；当前界面为单工作台（左页聊天、右页解读与回复）和模型/自动回复/记忆/人物/外观五个设置页。
 - 产品名称与构建统一为 ChatBot，规格为 `ChatBot.spec`，源码入口 `启动ChatBot.cmd`，程序 `ChatBot.exe`；版权与归属为本项目 ChatBot。
 - 用户数据在安装目录 `data/`；更新二进制不得覆盖数据。旧文档与生成物已归档到任务工作区。
 - `desk/instance.py` 使用按数据目录隔离的文件锁和本机 socket，重复启动激活已有窗口。
@@ -14,7 +14,12 @@
 - 2.7.1 起草「往前接」：`draft._material` 把消息拆成 `earlier` 和末尾的 `now`（`recent_start`：从末尾往前遇 30 分钟空档停，8–24 条；空档后不足 8 条只补到 8 条），`now` 放 JSON 最后并带 `my_lines`；提示词要求先写 `said` 再写 candidates、五条留在当前话题、换话题只进 topics。语气样本 `my_tone_examples` 取 now 之前的话（原 `my_short_message_examples` 取最近 12 句，正是复读来源）。`drop_echoes` 去掉与 now 中某句二字片段重合 ≥70% 的候选（至少留 2 条）；排序题加了惩罚复述。判断请求的 state 不变。
 - 2.7.0 参考人物：内置卡片在 `core/personas.py`（7 位人物 + 2 套方法），只描述思路、句式和分寸，出处与 MIT 许可记在 `THIRD_PARTY_NOTICES.md`；例句是为该语气另写的示范，不引用本人原话。
 - 选择存 `data/config.json` 的 `personas`（逗号分隔 id，最多 3 张，`store.set_personas` 只改这一项，不动凭证）。卡片块由 `personas.prompt_block` 生成，在 controller 里拼到 `cfg['style']`，只进入起草请求（判断请求的 state 不含），`draft._draft_response` 的 writing_style 上限放宽到 6000。无人值守的自动回复不加卡片，避免在真人对话里换人设。
-- 界面两处入口：工作台判断条下的「参考」chip 行（`personaStrip`）与设置抽屉第五页「人物」（`personaTab`）；两处共用 `personaCard/personaToggle`，选择后需「重新分析／换一批」才生效。出处链接只允许打开卡片自带的 GitHub 地址。
+- 界面入口两处：回复标签右侧的「我自己的语气 / 人物名」与设置抽屉「人物」页，都在 `ui/people.js`；选择后要重新分析或换一批才生效。出处链接只允许打开卡片自带的 GitHub 地址。
+- 2.8.0 前端重写：`theme.css` + `app.css` 两份样式，`kit.js`（控件）→ `talk/read/catalog/auto/people/settings/model-picker.js`（各区）→ `app.js`（RPC、状态合并、窗口）。普通脚本，挂在 `window.CB`，因为 file:// 下不能用 ES 模块。`read.js` 按区块签名更新，正在改字时不换内容。类名 `.judgment-strip`、`.regen-row`、`.timeline-more`、`.message-hit` 被 `scripts/smoke_chatbot.py` 使用，改名要一起改。
+- 2.8.0 起草：`engine.analyze` 让起草、判断、排序、翻话题并行，`on_partial` 哪步先好先交；`tasks.ModelTasks.listen` 转给 `controller._on_partial`。`focus.py` 裁出正在聊的一段，`recall.py` 单独翻一周找话题和记忆（第一次、攒够 12 条或隔 6 小时才翻）。换一批带 `redo={ask,last}`，对话没变时沿用上次判断。
+- `fill_reply` 可带 `edited`（用户在卡片里改过的字，最多 2000 字）；原建议仍须与当前一致，否则拒绝。
+- 2.8.0 开场：`ui/opening.webm`（AV1 10 bit；QtWebEngine 没有 H.264，VP9 是软解）。`main.py` 按设置在网址带 `intro=0` / `motion=0`，影片不等桥接就能放；`opening.js` 的 `LEAVE_AT` 是标志画完的时刻。影片工程和重做步骤在本机 `work/opening-film/README.md`；换片后跑它的 `apply.py`，会同时登记 `REVIEWED_ASSETS`。
+- 2.8.0 验证：533 项单元测试、14 项合成界面检查通过；本机假接口跑通分析、改字填入、换一批和出错重试；开场在 Qt 里实播 452 帧掉 2 帧，11 种情形通过。未对真实联系人填入或发送。发行包扫描按文件名拒绝含 token/secret/credential 的文件（样式变量因此叫 `theme.css`），推送前先在本机跑一次 `scripts/package_portable.py`。
 - 2.7.1 验证：511 项单元测试（2 项平台跳过，含 13 项 `tests/test_draft_forward.py`）、打包后离线自检 14 项通过；用合成对话经本机低价网关对比新旧提示词各两次（旧版重提早先话题、照抄刚说的话；新版五条留在当前话题）。本机安装版已换成 2.7.1，数据文件哈希未变；GitHub v2.7.1 已正式发布（Windows、macOS、release 三项任务通过，Windows ZIP 与 SHA256SUMS 一致；实连更新检查 2.7.0→available、2.7.1→current）。2.7.0 人物卡片此前未推送，随本次一并公开（单独提交）。未用真实聊天验证，未对真实联系人发送。
 - 2.7.0 验证：498 项单元测试（2 项平台跳过，含 12 项 `tests/test_personas.py`）通过；--demo 合成截图检查工作台 chip、人物页与选择弹窗。未用付费模型验证生成质量，未对真实联系人发送。
 - 2.6.1 验证：Windows 最终本机构建 486 项测试（2 项平台跳过）、14 项合成 UI 检查与 14 项打包自检通过；Windows/macOS 云端构建、UI、自检和发行扫描均通过，GitHub v2.6.1 已正式发布。真实收费模型、微信实际填入/发送未验证。

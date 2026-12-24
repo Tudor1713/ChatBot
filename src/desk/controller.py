@@ -58,7 +58,8 @@ class Controller(QObject):
     stateChanged = Signal(dict)
     toast = Signal(str, str)
     captureEvent = Signal(str, dict)
-    analysisDone = Signal(str, int, str, object, object)
+    analysisDone = Signal(str, int, str, object, object, int)
+    analysisPartial = Signal(str, int, str, object)
     windowAction = Signal(str, object)
     dataEvent = Signal(str, object)
     sessionLoaded = Signal(str, object, object)
@@ -131,6 +132,11 @@ class Controller(QObject):
                        'last_error': self.store.error, 'source': self.store.config['source'], 'connected': False}
         self.revision, self.job_serial = 0, 0
         self.inflight = None
+        self.inflight_job = None        # 正在跑的模型任务，让路时用来停掉它
+        self.inflight_print = None
+        self.inflight_revision = 0
+        self.partial = None             # 这一次已经到手的几步
+        self.recalls = {}               # 会话 → 上次翻一周记录整理出的话题、翻到哪条
         self.pending = None
         self.pending_manual = False
         self.auto_file = self.store.directory / 'auto-reply.json'
@@ -181,6 +187,7 @@ class Controller(QObject):
         self.due_timer.timeout.connect(self._check_due_analysis)
         self.captureEvent.connect(self._on_capture)
         self.analysisDone.connect(self._on_analysis)
+        self.analysisPartial.connect(self._on_partial)
         self.dataEvent.connect(self._on_data)
         self.sessionLoaded.connect(self._on_session_loaded)
         self.importFinished.connect(self._on_import_finished)
@@ -1640,6 +1647,7 @@ class Controller(QObject):
                          for s in sorted(self.sessions.values(), key=lambda s: s.get('updated', 0), reverse=True)]
         return {'config': self.store.public_config(), 'status': dict(self.status), 'sessions': session_list,
                 'current_session': current, 'analysis': analysis,
+                'analysis_session': self.inflight[0] if self.inflight else None,
                 'notes': copy.deepcopy(self.store.notes), 'contacts': copy.deepcopy(self.store.contacts),
                  'catalog': copy.deepcopy(self.catalog), 'moments': copy.deepcopy(self.moments),
                  'appearance': self._appearance(), 'auto_reply': self._auto_public(),
@@ -2121,6 +2129,9 @@ class Controller(QObject):
                 raise ValueError('还没有可分析的消息。')
             if not self.store.secrets['api_key']:
                 raise ValueError('请先在设置中填写 API Key。')
+            if self.inflight and self.inflight[0] == ident and self.inflight_print == self.fingerprint(self.sessions[ident]):
+                return {'success': True}        # 同样的内容已经在跑
+            self._yield_to_user()
             self.pending = ident
             self.pending_manual = True
             self._run_pending()
@@ -2146,6 +2157,7 @@ class Controller(QObject):
                 'instruction': str(params.get('instruction') or '').strip()[:200],
                 'previous': [c.get('text') for c in last.get('candidates', []) if isinstance(c, dict) and c.get('text')][:5],
                 'answers': answers, 'fingerprint': fingerprint}
+            self._yield_to_user()
             self.pending = ident
             self.pending_manual = True
             self._run_pending()
@@ -2166,9 +2178,11 @@ class Controller(QObject):
                 raise ValueError('候选回复不存在。')
             if 'text' in params and params['text']!=candidates[index]['text']:
                 raise ValueError('这条建议已被新一轮分析替换，请重新选择要填入的内容。')
+            # The user may reword a draft in place; the original still has to match, so a stale card cannot be filled.
+            text = str(params.get('edited') or '').strip()[:2000] or candidates[index]['text']
             if native:
-                return self.pool.submit(self.capture.fill_db,candidates[index]['text'],ident,session['title'])
-            return self.pool.submit(self.capture.fill, candidates[index]['text'], session['title'])
+                return self.pool.submit(self.capture.fill_db,text,ident,session['title'])
+            return self.pool.submit(self.capture.fill, text, session['title'])
         if method == 'save_note':
             result = self.store.save_note(params.get('note', {}))
         elif method == 'save_contact':
@@ -2606,18 +2620,16 @@ class Controller(QObject):
             cfg['style'] = (str(cfg.get('style') or '') + '\n' + persona_text).strip()
         regen = self.regen_requests.pop(ident, None) if manual else None
         previous = None
+        cfg['recall'] = not regen and not self.auto_running_trigger and self._recall_due(ident, session)
         if regen:
-            extra = '\n用户对上一批回复不满意，请重新写五条：换不同的说法和角度，不要只改几个字。'
-            if regen['instruction']:
-                extra += '这次的要求（优先满足）：' + regen['instruction']
-            if regen['previous']:
-                extra += '\n上一批（不要重复这些句子，也不要换汤不换药）：' + json.dumps(regen['previous'], ensure_ascii=False)
-            cfg['style'] = (str(cfg.get('style') or '') + extra).strip()
+            # 单独一项交给起草：写作风格有长度上限，接在它后面会被截掉。
+            cfg['redo'] = {'ask': regen['instruction'], 'last': regen['previous']}
             if regen.get('answers') and regen.get('fingerprint') == fingerprint:
                 previous = {'answers': regen['answers']}
         self.job_serial += 1
         serial, revision = self.job_serial, self.revision
-        self.inflight = (ident, serial)
+        self.inflight, self.inflight_print, self.partial = (ident, serial), fingerprint, None
+        self.inflight_revision = revision
         self.status.update(analysis='running', last_error='')
         self.emit()
         history = session['messages'][:-cfg['context_limit']][-30:] if cfg['save_history'] else None
@@ -2631,9 +2643,9 @@ class Controller(QObject):
                                           copy.deepcopy(self.auto_running_trigger), self.auto_policy['group_mode'])
             else:
                 if cfg.get('context_days') == 7:
-                    future=self.pool.submit(self._analysis_with_week_context,analysis_payload,session,cfg)
+                    future=self.pool.submit(self._analysis_with_week_context,analysis_payload,session,cfg,serial,fingerprint)
                 else:
-                    future = self.models.submit('analyze', analysis_payload)
+                    future = self._start_analysis(analysis_payload, ident, serial, fingerprint)
         except Exception as exc:
             self.inflight = None
             self.status.update(analysis='error', last_error=self.safe_error(exc))
@@ -2651,9 +2663,9 @@ class Controller(QObject):
                 result = completed.result()
                 result['session_id'] = ident
                 result['updated_at'] = time.time()
-                self.analysisDone.emit(ident, revision, fingerprint, result, None)
+                self.analysisDone.emit(ident, revision, fingerprint, result, None, serial)
             except Exception as exc:
-                self.analysisDone.emit(ident, revision, fingerprint, None, self.safe_error(exc))
+                self.analysisDone.emit(ident, revision, fingerprint, None, self.safe_error(exc), serial)
         future.add_done_callback(work)
 
     @staticmethod
@@ -2680,19 +2692,69 @@ class Controller(QObject):
                     self._apply_sticker(message, note)
         return messages
 
-    def _analysis_with_week_context(self,payload,session,cfg):
+    def _start_analysis(self, payload, ident, serial, fingerprint):
+        future = self.models.submit('analyze', payload)
+        self.models.listen(future, lambda value: self.closed or self.analysisPartial.emit(ident, serial, fingerprint, value))
+        if self.inflight and self.inflight[1] == serial:
+            self.inflight_job = future
+        else:
+            self.models.cancel(future)      # 读记录的工夫，用户已经点了别的
+        return future
+
+    def _analysis_with_week_context(self,payload,session,cfg,serial,fingerprint):
         messages,meta=read_week_context(session,cfg,self._session_page_task,self._wechat_db_reader)
         self._note_stickers(messages)
         payload={**payload,'messages':messages,'history':None,'context_meta':meta}
-        return self.models.submit('analyze',payload).result(timeout=305 if profile_for(cfg.get('model_name')) else 180)
+        future=self._start_analysis(payload,session['id'],serial,fingerprint)
+        return future.result(timeout=305 if profile_for(cfg.get('model_name')) else 180)
 
-    def _on_analysis(self, ident, revision, fingerprint, result, error):
-        self.inflight = None
+    def _on_partial(self, ident, serial, fingerprint, value):
+        """回复先出来就先给用户看；判断、排序随后补上。"""
+        if (self.closed or not self.inflight or self.inflight[1] != serial or ident not in self.sessions
+                or self.inflight_revision != self.revision):
+            return
+        merged = {**(self.partial or {}), **value}
+        self.partial = merged
+        if not merged.get('candidates') and self.results.get(ident):
+            return      # 新回复还没出来，先留着上一批
+        previous = self.recalls.get(ident) or {}
+        self.results[ident] = {'topics': previous.get('topics') or {}, 'candidates': [], **merged,
+                               'session_id': ident, 'updated_at': time.time()}
+        self.result_fingerprints[ident] = fingerprint
+        self.emit()
+
+    def _recall_due(self, ident, session):
+        """要不要重新翻一遍这一周：第一次一定翻；之后攒够 12 条新消息，或者隔了 6 小时又有新消息才翻。"""
+        last = self.recalls.get(ident)
+        if not last:
+            return True
+        newer = 0
+        for message in reversed(session['messages']):
+            if message.get('id') == last['message_id']:
+                break
+            newer += 1
+        return newer >= 12 or bool(newer and time.time() - last['at'] > 6 * 3600)
+
+    def _yield_to_user(self):
+        """用户点了分析：正在跑的那次让路，不必等它做完。自动回复有自己的去重和核验，不打断。"""
+        if not self.inflight or self.auto_running_trigger:
+            return
+        self.inflight, self.partial = None, None
+        job, self.inflight_job = self.inflight_job, None
+        if job is not None:
+            self.models.cancel(job)
+
+    def _on_analysis(self, ident, revision, fingerprint, result, error, serial=0):
+        if serial and (not self.inflight or self.inflight[1] != serial):
+            return      # 已经让路的那一次
+        self.inflight, self.inflight_job, self.partial = None, None, None
         auto_trigger, self.auto_running_trigger = self.auto_running_trigger, None
         if self.closed:
             return
         if revision == self.revision and ident in self.sessions:
             if error:
+                if (self.results.get(ident) or {}).get('partial'):
+                    self.results[ident].pop('partial')      # 已经写出来的回复照用
                 self.status.update(analysis='error', last_error=error)
                 self.toast.emit(error, 'error')
                 if auto_trigger:
@@ -2715,9 +2777,14 @@ class Controller(QObject):
                         self.auto_detail = '实时回复判断结果缺失，自动回复已暂停。'
                         self._auto_record(ident, 'failed', '模型实时回复判断缺失')
                     elif judged.get('reason') == 'provider_or_protocol_failure':
-                        self.auto_paused = True
-                        self.auto_detail = '模型实时回复判断服务暂不可用，自动回复已暂停。'
-                        self._auto_record(ident, 'failed', '模型实时回复判断服务不可用')
+                        # 和其他模型失败一样，多为瞬时问题：连续 3 次才暂停。
+                        self.auto_failures += 1
+                        self._auto_record(ident, 'failed', '模型没有给出回复判断')
+                        if self.auto_failures >= 3:
+                            self.auto_paused = True
+                            self.auto_detail = '模型已连续 3 次没有给出回复判断，自动回复已暂停。'
+                        else:
+                            self.auto_detail = f'模型没有给出回复判断（连续 {self.auto_failures}/3），继续监听。'
                     elif judged.get('should_reply') is not True or judged.get('target_message_id') != auto_trigger['message']['id']:
                         # 区分"模型判断无需回复"与本地前置规则拒绝，避免误导。
                         reason = SKIP_REASONS.get(judged.get('reason'), '模型判断当前来信不需要回复')
@@ -2729,6 +2796,11 @@ class Controller(QObject):
                         self._remember_result(ident, result, auto=True)
                         self._auto_dispatch(auto_trigger, result, judged)
                 else:
+                    if result.get('topics_fresh'):
+                        self.recalls[ident] = {'topics': result.get('topics') or {}, 'at': time.time(),
+                                               'message_id': self.sessions[ident]['messages'][-1].get('id')}
+                    elif not any((result.get('topics') or {}).values()):
+                        result['topics'] = copy.deepcopy((self.recalls.get(ident) or {}).get('topics') or {})
                     self.results[ident] = result
                     self.result_fingerprints[ident] = fingerprint
                     self._remember_result(ident, result)
@@ -2967,7 +3039,7 @@ class Controller(QObject):
         self.update_state = dict(state)
         if state.get('status') == 'available' and state.get('version') != self.update_notified:
             self.update_notified = state['version']
-            self.toast.emit(state['message'] + ' 在设置底部点击“发现新版本”。', 'info')
+            self.toast.emit(state['message'], 'info')
         self.emit()
 
     def safe_error(self, exc):

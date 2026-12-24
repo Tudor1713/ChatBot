@@ -70,10 +70,7 @@ jobs:
         run: |
           "${{ matrix.python }}" scripts/check_secrets.py --tree . --history
           "${{ matrix.python }}" -m compileall -q src scripts
-          node --check ui/app.js
-          node --check ui/experience.js
-          node --check ui/workbench.js
-          node --check ui/relationships.js
+          for file in ui/*.js; do node --check "$file"; done
       - name: Test pull requests
         if: github.event_name == 'pull_request'
         shell: bash

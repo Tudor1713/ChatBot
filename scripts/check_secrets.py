@@ -58,6 +58,11 @@ REVIEWED_ASSETS = {
     "ui/icon.ico": ("5b9f0f1223d1d560ab3348f0cc5a47fc19e4d51b80c1ba9a7e9ee866c4c293f0", "8ae3ba30f6584888873f5d5673fd94765d454be050fad681b81d5368bbfb0b8e", "7635ade95483b9517aa1f4860c920a811485eae6f59d15e40002795230c82f04"),  # 2.2.0 ChatBot mark
     "ui/icon.png": ("9c15e704220a0cf215a0ea5e0135cd4d81f32e6f25fe2f3e62cb2bb9de255486", "973063ed4982fb6dd10a519334f170a4b06705869607e0d67bb5ced7701484f2", "1915dfd720f04d44526f527b5790f3f122de5b7ccf646deaa644b85a069a802f"),  # 2.2.0 ChatBot mark
     "ui/fonts/NotoSansSC-Variable.ttf": "a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da",
+    "ui/opening.webm": "0d94ad5b2c8cd0de23da83863aa6563d8becefd3ece79d56fb92577b290c8790",
+    "ui/fonts/NotoSerifSC-600.woff2": "a8a8959e1705d9f58b9929df00ad5c4f3cff2f577040c45d6220f17eb47283cb",
+    "ui/fonts/IBMPlexMono-400.woff2": "08949f728dc52d528e69b1667d15c89a5686a4ee9a296ff90983985f99c380f7",
+    "ui/fonts/IBMPlexMono-500.woff2": "01d285447409c8a588692162439a038b8cbd7871309ee20267b0d2d91c6e8e22",
+    "ui/fonts/IBMPlexMono-600.woff2": "0d1f0b8d0722224e32e9f28261bdc86c79115be73444ae5eceb73976a1bcdf83",
     # Both versions were separately reviewed synthetic renders. Retain the
     # previous hashes because --history also scans the earlier public commit.
     "docs/images/workspace.png": ("8f1b9d81b18c1b0d9e6ef38a8b58b090b8d1014cfcaf37f891454da979f87bbc", "37339b319ef8bf581700bf1d7c78129ef27a42e1e53aa9db41a041530c2f5ea9", "3e3746c8d9bdcc85dfad8e7a700f966f4e90a8d69c89b6f1c256de149208bf86", "7cb3796bc2bf515b11a2baf80009db393678386ef54abe134d9c9d01a0ae1864"),

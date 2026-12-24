@@ -1,4 +1,4 @@
-param([string]$OutputDirectory = 'outputs/build')
+﻿param([string]$OutputDirectory = 'outputs/build')
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $projectRoot
@@ -26,4 +26,9 @@ Copy-Item -LiteralPath (Join-Path $projectRoot 'THIRD_PARTY_NOTICES.md') -Destin
 Copy-Item -LiteralPath (Join-Path $projectRoot 'docs') -Destination (Join-Path $appOutput 'docs') -Recurse
 New-Item -ItemType Directory -Path (Join-Path $appOutput 'licenses') -Force | Out-Null
 & $pythonPath scripts/collect_licenses.py --output (Join-Path $appOutput 'licenses/runtime')
+if ($LASTEXITCODE -ne 0) { throw 'License collection failed.' }
 Write-Output ('Portable build ready: ' + $appOutput)
+# 本机有清理脚本时只留最新一版打包目录；没有或失败都不影响打包结果
+$pruneScript = Join-Path $env:USERPROFILE '.ai-shared\tools\prune_builds.py'
+if (Test-Path -LiteralPath $pruneScript) { & python -I $pruneScript chatbot --protect $buildOutput }
+$global:LASTEXITCODE = 0

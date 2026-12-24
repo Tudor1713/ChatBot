@@ -10,15 +10,29 @@ class Bridge(QObject):
     def __init__(self, controller):
         super().__init__()
         self.controller = controller
-        controller.stateChanged.connect(lambda data: self.publish('state', data))
+        self.sent = {}      # 页面手里每一项状态的样子（序列化后）
+        controller.stateChanged.connect(self.publish_state)
         controller.toast.connect(lambda message, level: self.publish('toast', {'message': message, 'level': level}))
         controller.workAgentProgress.connect(lambda sid, phase: self.publish('work_agent_progress',
             {'session_id': sid, 'phase': phase}))
+
+    def publish_state(self, snapshot):
+        """只发变了的那几项：一条新消息不必把设置、人物、会话列表再送一遍。"""
+        changed = {}
+        for key, value in snapshot.items():
+            raw = json.dumps(value, ensure_ascii=False, sort_keys=True)
+            if self.sent.get(key) != raw:
+                self.sent[key] = raw
+                changed[key] = value
+        if changed:
+            self.publish('state', changed)
 
     def publish(self, kind, data):
         self.event.emit(json.dumps({'type': kind, 'data': data}, ensure_ascii=False))
 
     def reply(self, ident, data=None, error=None):
+        if isinstance(data, dict) and 'current_session' in data and 'config' in data:
+            self.sent.clear()       # 页面刚拿到一份完整状态，下一次重新从头比
         self.response.emit(json.dumps({'id': ident, 'ok': error is None, 'data': data, 'error': error}, ensure_ascii=False))
 
     @Slot(str)

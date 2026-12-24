@@ -1,6 +1,7 @@
 """Cancelable model processes and daemon-only native helper tasks."""
 import multiprocessing
 import threading
+import time
 from concurrent.futures import Future
 from core.model_profile import profile_for
 
@@ -11,7 +12,8 @@ def _model_job(pipe, kind, payload):
         if kind == 'test_connection':
             result = test_connection(payload)
         elif kind == 'analyze':
-            result = analyze(**payload)
+            # 哪一步先好就先交哪一步；最后仍走下面的完整结果。
+            result = analyze(**payload, on_partial=lambda value: pipe.send(('partial', value)))
         elif kind == 'analyze_image':
             from core.media import analyze_image
             result = analyze_image(**payload)
@@ -62,7 +64,14 @@ class ModelTasks:
         self.context = multiprocessing.get_context('spawn')
         self.lock = threading.RLock()
         self.jobs = {}
+        self.listeners = {}
         self.closed = False
+
+    def listen(self, future, callback):
+        """分析做完一步就回调一次（在后台线程里）；任务结束后自动取消登记。"""
+        with self.lock:
+            if id(future) in self.jobs:
+                self.listeners[id(future)] = callback
 
     def submit(self, kind, payload):
         with self.lock:
@@ -87,10 +96,18 @@ class ModelTasks:
             try:
                 config=payload.get('config',{})
                 budget=300 if kind=='analyze' and profile_for(config.get('model_name')) else 180
-                if not recv.poll(900 if kind == 'work_turn' else budget):
-                    process.terminate()
-                    raise RuntimeError('模型任务超时，请检查网络与服务状态。')
-                success, value = recv.recv()
+                deadline=time.monotonic()+(900 if kind == 'work_turn' else budget)
+                while True:
+                    if not recv.poll(max(0,deadline-time.monotonic())):
+                        process.terminate()
+                        raise RuntimeError('模型任务超时，请检查网络与服务状态。')
+                    success, value = recv.recv()
+                    if success != 'partial':
+                        break
+                    with self.lock:
+                        callback = self.listeners.get(id(future))
+                    if callback and not future.done():
+                        callback(value)
                 if not future.done():
                     future.set_result(value) if success else future.set_exception(RuntimeError(value))
             except (EOFError, OSError):
@@ -107,6 +124,7 @@ class ModelTasks:
                     process.join(timeout=.5)
                 with self.lock:
                     self.jobs.pop(id(future), None)
+                    self.listeners.pop(id(future), None)
         threading.Thread(target=watch, name='chatbot-model-result', daemon=True).start()
         return future
 

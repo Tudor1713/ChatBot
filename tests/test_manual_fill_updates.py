@@ -36,6 +36,14 @@ class ManualFillTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.c.handle('fill_reply',{'session_id':'chat:b','index':0})
         with self.assertRaises(ValueError):self.c.handle('fill_reply',{'session_id':'chat:a','index':0,'text':'已经被替换的另一条'})
         self.c.capture.fill.assert_not_called()
+    def test_reworded_draft_is_filled_only_while_its_original_is_current(self):
+        original={'session_id':'chat:a','index':0,'text':'已经选好的建议'}
+        self.c.handle('fill_reply',{**original,'edited':'  我改过的说法 '}).result(timeout=2)
+        self.c.capture.fill.assert_called_once_with('我改过的说法','合成联系人')
+        self.c.handle('fill_reply',{**original,'edited':'   '}).result(timeout=2)
+        self.c.capture.fill.assert_called_with('已经选好的建议','合成联系人')
+        with self.assertRaises(ValueError):self.c.handle('fill_reply',{**original,'text':'旧的一条','edited':'我改过的说法'})
+        self.assertEqual(self.c.capture.fill.call_count,2);self.c.capture.send.assert_not_called()
     def test_native_fill_is_independent_of_another_chats_latest_notification(self):
         self.c.sessions['chat:a']['source']='wechat_db';self.c.store.config['source']='wechat_db'
         self.c.live_id='other-chat';self.c.current_id='chat:a'

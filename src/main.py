@@ -45,7 +45,7 @@ def main():
     os.environ.setdefault('QTWEBENGINE_CHROMIUM_FLAGS', '--disable-logging')
 
     from PySide6.QtCore import QTimer, QUrl, Qt
-    from PySide6.QtGui import QAction, QIcon, QDesktopServices
+    from PySide6.QtGui import QAction, QColor, QIcon, QDesktopServices
     from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QSystemTrayIcon
     from PySide6.QtWebChannel import QWebChannel
     from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
@@ -138,6 +138,9 @@ def main():
     page = LocalPage(profile, view)
     page.settings().setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
     page.settings().setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, False)
+    # Same paper as the first frame of the page, so opening never flashes white.
+    night = controller.store.config.get('theme') == 'night' and not controller.store.config.get('intro_enabled', True)
+    page.setBackgroundColor(QColor('#191510' if night else '#f2ece0'))
     view.setPage(page)
     view.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
     bridge = Bridge(controller)
@@ -157,7 +160,7 @@ def main():
         action.triggered.connect(fn)
         menu.addAction(action)
     tray.setContextMenu(menu)
-    tray.setToolTip('ChatBot · 发送由你决定')
+    tray.setToolTip('ChatBot')
     tray.activated.connect(lambda reason: activate_window() if reason == QSystemTrayIcon.ActivationReason.Trigger else None)
     tray.show()
 
@@ -180,10 +183,14 @@ def main():
     app.aboutToQuit.connect(tray.hide)
 
     url = QUrl.fromLocalFile(str(assets / 'ui' / 'index.html'))
-    if args.demo:
-        # Screenshot mode targets the actual workspace; normal demo launch
-        # still plays the complete cinematic introduction.
-        url.setQuery('demo=1&intro=0' if args.screenshot else 'demo=1')
+    # The opening film starts with the first paint, before the web channel is up,
+    # so whether to play it travels in the address. Screenshots skip it.
+    query = ['demo=1'] if args.demo else []
+    if args.screenshot or not controller.store.config.get('intro_enabled', True):
+        query.append('intro=0')
+    if not controller.store.config.get('motion', True):
+        query.append('motion=0')
+    url.setQuery('&'.join(query))
     view.load(url)
     window.show()
     restore_frame_styles(window)
