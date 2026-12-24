@@ -301,7 +301,7 @@ def post_json(route: Route, payload: dict, timeout: float = 20.0, retries: int =
     opener = urllib.request.build_opener(_NoRedirect())
     deadline=time.monotonic()+timeout
     for attempt in range(retries + 1):
-        remaining=timeout if attempt==0 else deadline-time.monotonic()
+        remaining=timeout if attempt==0 else min(timeout,deadline-time.monotonic())  # 浮点舍入会让差值略大于上限
         if remaining<=0:raise ProviderError('模型请求超时，已停止有限重试。')
         req = urllib.request.Request(route.url, data=data, headers=headers, method="POST")
         try:

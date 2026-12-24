@@ -19,7 +19,7 @@
 - 2.8.0 起草：`engine.analyze` 让起草、判断、排序、翻话题并行，`on_partial` 哪步先好先交；`tasks.ModelTasks.listen` 转给 `controller._on_partial`。`focus.py` 裁出正在聊的一段，`recall.py` 单独翻一周找话题和记忆（第一次、攒够 12 条或隔 6 小时才翻）。换一批带 `redo={ask,last}`，对话没变时沿用上次判断。
 - `fill_reply` 可带 `edited`（用户在卡片里改过的字，最多 2000 字）；原建议仍须与当前一致，否则拒绝。
 - 2.8.0 开场：`ui/opening.webm`（AV1 10 bit；QtWebEngine 没有 H.264，VP9 是软解）。`main.py` 按设置在网址带 `intro=0` / `motion=0`，影片不等桥接就能放；`opening.js` 的 `LEAVE_AT` 是标志画完的时刻。影片工程和重做步骤在本机 `work/opening-film/README.md`；换片后跑它的 `apply.py`，会同时登记 `REVIEWED_ASSETS`。
-- 2.8.0 验证：533 项单元测试、14 项合成界面检查通过；本机假接口跑通分析、改字填入、换一批和出错重试；开场在 Qt 里实播 452 帧掉 2 帧，11 种情形通过。未对真实联系人填入或发送。发行包扫描按文件名拒绝含 token/secret/credential 的文件（样式变量因此叫 `theme.css`），推送前先在本机跑一次 `scripts/package_portable.py`。
+- 2.8.0 验证：534 项单元测试、14 项合成界面检查通过；本机假接口跑通分析、改字填入、换一批和出错重试；开场在 Qt 里实播 452 帧掉 2 帧，11 种情形通过。未对真实联系人填入或发送。发行包扫描按文件名拒绝含 token/secret/credential 的文件（样式变量因此叫 `theme.css`），推送前先在本机跑一次 `scripts/package_portable.py`。
 - 2.7.1 验证：511 项单元测试（2 项平台跳过，含 13 项 `tests/test_draft_forward.py`）、打包后离线自检 14 项通过；用合成对话经本机低价网关对比新旧提示词各两次（旧版重提早先话题、照抄刚说的话；新版五条留在当前话题）。本机安装版已换成 2.7.1，数据文件哈希未变；GitHub v2.7.1 已正式发布（Windows、macOS、release 三项任务通过，Windows ZIP 与 SHA256SUMS 一致；实连更新检查 2.7.0→available、2.7.1→current）。2.7.0 人物卡片此前未推送，随本次一并公开（单独提交）。未用真实聊天验证，未对真实联系人发送。
 - 2.7.0 验证：498 项单元测试（2 项平台跳过，含 12 项 `tests/test_personas.py`）通过；--demo 合成截图检查工作台 chip、人物页与选择弹窗。未用付费模型验证生成质量，未对真实联系人发送。
 - 2.6.1 验证：Windows 最终本机构建 486 项测试（2 项平台跳过）、14 项合成 UI 检查与 14 项打包自检通过；Windows/macOS 云端构建、UI、自检和发行扫描均通过，GitHub v2.6.1 已正式发布。真实收费模型、微信实际填入/发送未验证。

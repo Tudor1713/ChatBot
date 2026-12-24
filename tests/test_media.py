@@ -166,6 +166,17 @@ class MediaTests(unittest.TestCase):
         self.assertLessEqual(transport.requests[-1][2], transport.requests[1][2])
         self.assertNotIn(CONFIG["api_key"], str(error.exception))
 
+    def test_retry_never_exceeds_the_limit_when_the_clock_has_not_moved(self):
+        # (now + 60) - now rounds to 60.00000000000003 at this uptime.
+        now = 200.1
+        self.assertGreater((now + 60.0) - now, 60.0)
+        def timeout(request, body):
+            raise TimeoutError()
+        transport = self.transport(answer=timeout)
+        with patch("core.client.time.monotonic", return_value=now), patch("core.client.time.sleep"), self.assertRaises(ProviderError):
+            media.analyze_image(image_bytes(), "image/png", dict(CONFIG, media_timeout=60))
+        self.assertEqual([request[2] for request in transport.requests[1:]], [60, 60])
+
     def test_failed_capability_lookup_does_not_upload_media_or_echo_remote_body(self):
         class FailedCatalog:
             def __init__(self):
