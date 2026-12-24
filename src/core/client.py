@@ -9,12 +9,14 @@ import json
 import math
 import re
 import socket
+import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from .model_profile import apply_model_profile
+from . import usage_ledger
 from .structured import (StructuredOutputError,completion_text,json_values,
                          complete_field,structured_options)
 
@@ -268,6 +270,17 @@ def _decide_via_chat(route: Route, payload: dict, timeout: float, retries: int) 
     raise ProviderError('本次对话判断暂不可用（'+detail+'）。请稍后重试；已生成的回复会继续保留。')
 
 
+def _note_usage(route: Route, payload: dict, result: dict) -> None:
+    """把这次调用的 token 记进 OmniToken 用量账本（~/.omnitoken/usage）；失败静默。"""
+    if not getattr(sys, "frozen", False) and "unittest" in sys.modules:
+        return  # 源码跑单测时接口都是假的，不记
+    usage = result.get("usage")
+    if not isinstance(usage, dict) or not usage:
+        return
+    model = result.get("model") or payload.get("model") or route.model
+    usage_ledger.record("chatbot", usage=usage, model=str(model), app_name="ChatBot", base_url=route.url)
+
+
 def post_json(route: Route, payload: dict, timeout: float = 20.0, retries: int = 2) -> dict:
     if route.mode == "chat_json" and "questions" in payload:
         return _decide_via_chat(route, payload, timeout, retries)
@@ -302,6 +315,7 @@ def post_json(route: Route, payload: dict, timeout: float = 20.0, retries: int =
                 raise ProviderError("API 返回结构不正确，应为 JSON 对象。")
             if result.get("error"):
                 raise ProviderError("服务返回错误，请检查模型、额度和接口配置。")
+            _note_usage(route, payload, result)
             return result
         except urllib.error.HTTPError as exc:
             code = exc.code
