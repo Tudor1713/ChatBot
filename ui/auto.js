@@ -8,14 +8,15 @@ window.CB.auto = app => {
 
   const now = () => getState().auto_reply || {};
   const running = a => a.enabled && !a.paused && a.status !== 'emergency';
-  const label = a => a.status === 'emergency' ? ['已停止', 'err'] : a.status === 'error' ? ['出错了', 'err'] : a.status === 'blocked' ? [a.waiting_for_target ? '等名单里的会话' : '等微信', 'stale']
+  const waitingFor = a => { const names = [...new Set((a.allowlist || []).map(item => app.sites.join('等', item.source)))]; return names.length === 1 ? names[0] : '等平台连上'; };
+  const label = a => a.status === 'emergency' ? ['已停止', 'err'] : a.status === 'error' ? ['出错了', 'err'] : a.status === 'blocked' ? [a.waiting_for_target ? '等名单里的会话' : waitingFor(a), 'stale']
     : a.enabled && a.paused ? ['已暂停', 'stale'] : a.enabled ? ['在回', 'live'] : ['没开', ''];
-  const REASONS = { not_mentioned: '没有 @我', unverified_session: '会话没核对上', session_not_visible: '微信没显示这个会话', cooldown: '隔得太近', hourly_limit: '这小时到上限', daily_limit: '今天到上限', no_reply_needed: '不用回', duplicate: '重复消息', unsupported_message: '这类消息不回', send_failed: '微信没确认发出', signature_appended: '回复已备好', demo_only: '演示数据' };
+  const REASONS = { not_mentioned: '没有 @我', unverified_session: '会话没核对上', session_not_visible: '微信没显示这个会话', cooldown: '隔得太近', hourly_limit: '这小时到上限', daily_limit: '今天到上限', no_reply_needed: '不用回', duplicate: '重复消息', unsupported_message: '这类消息不回', send_failed: '没确认发出', signature_appended: '回复已备好', demo_only: '演示数据' };
   const reasonOf = item => REASONS[item.reason] || String(item.reason || '').slice(0, 160);
   const CATCH = { judging: '在判断', sending: '在发', sent: '已补回一条', skipped: '看过，没发', failed: '没补成' };
 
   function pill(host) {
-    const a = now(), show = getState().capabilities?.send !== false && (a.enabled || a.status === 'emergency'); host.hidden = !show; if (!show) return;
+    const a = now(), show = (getState().capabilities?.send !== false || a.allowlist?.some(item => app.sites.is(item.source))) && (a.enabled || a.status === 'emergency'); host.hidden = !show; if (!show) return;
     const [text, dot] = label(a), n = a.allowlist?.length || 0;
     host.className = 'pill'; host.replaceChildren(el('i', `dot ${dot}`), el('span', 'label', '自动回复'), el('span', 'num', running(a) && a.status !== 'blocked' ? n : text)); host.title = `自动回复 · ${text}`; host.setAttribute('aria-label', host.title);
   }
@@ -28,7 +29,8 @@ window.CB.auto = app => {
   }
   function switcher(session) {
     const state = getState();
-    if (!session || state.capabilities?.send === false || !['wechat_db', 'weflow', 'ocr'].includes(session.source) || (session.source === 'ocr' && !session.active)) return null;
+    const social = app.sites.is(session?.source);
+    if (!session || (!social && state.capabilities?.send === false) || (!social && !['wechat_db', 'weflow', 'ocr'].includes(session.source)) || (session.source === 'ocr' && !session.active)) return null;
     const a = now(), listed = (a.allowlist || []).some(entry => entry.session_id === session.id), on = listed && running(a);
     const b = add(el('button', 'auto-switch'), el('span', '', '自动回复'), el('span', 'knob')); b.type = 'button'; b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', String(on)); b.disabled = !available();
     b.addEventListener('click', async () => {
@@ -48,7 +50,7 @@ window.CB.auto = app => {
     if (!listed) {
       const known = session.source !== 'ocr' || Boolean(session.type);
       const typed = await askTypes([{ session_id: String(session.id), title: session.title, is_group: grouped, source: session.source, auto_reply_type_known: known, type: session.type || (known ? (grouped ? 'group' : 'private') : undefined) }]);
-      if (!typed) return; group = typed[0].is_group; allowlist = [...allowlist.filter(item => item.source === session.source), ...typed];
+      if (!typed) return; group = typed[0].is_group; allowlist = [...allowlist.filter(item => item.source === session.source || app.sites.is(item.source) || app.sites.is(session.source)), ...typed];
     }
     const resume = resumeLine(a);
     ask(`替你回「${session.title}」`, terms(a, group), '开始自动回复', async () => {
@@ -105,7 +107,7 @@ window.CB.auto = app => {
     if (a.enabled && a.detail && a.status !== 'running') root.firstChild.append(el('p', 'said', a.detail));
 
     const people = el('div');
-    for (const item of list) people.append(add(el('div', 'person'), add(el('span', 'avatar small'), item.is_group ? icon('people', 14) : el('span', '', (item.title || '·').slice(0, 1))), add(el('span', 'copy'), el('b', '', item.title || item.session_id), item.is_group ? el('span', '', a.group_mode === 'all' ? '群聊' : '群聊 · 只回 @我') : null), iconButton('移出名单', 'x', () => remove(item.session_id))));
+    for (const item of list) people.append(add(el('div', 'person'), add(el('span', 'avatar small'), item.is_group ? icon('people', 14) : el('span', '', (item.title || '·').slice(0, 1)), app.sites.mark(item.source)), add(el('span', 'copy'), el('b', '', item.title || item.session_id), item.is_group ? el('span', '', a.group_mode === 'all' ? '群聊' : '群聊 · 只回 @我') : null), iconButton('移出名单', 'x', () => remove(item.session_id))));
     const more = () => app.catalog.open(async picked => { const typed = await askTypes(picked); if (!typed) return; await rpc('configure_auto_reply', { allowlist: typed, ...policy() }); await sync(); }, { multi: true, selected: list });
     if (!list.length) people.append(empty('名单是空的', button('加会话', 'plus', more, { cls: 'btn-sm', disabled: !available() }), null));
     root.append(group('回复名单', people, { count: list.length || null, end: list.length ? iconButton('加会话', 'plus', more, { disabled: !available() }) : null }));

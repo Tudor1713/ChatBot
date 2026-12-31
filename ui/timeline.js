@@ -45,7 +45,7 @@ window.CB.timeline = ({ messageNode, historyControl, emptyState, dayLine, availa
         }
         desired.push(state.more);
       } else {
-        const historyKey = JSON.stringify([session.context_window, session.source, session.next_cursor, session.has_more]);
+        const historyKey = JSON.stringify([session.context_window, session.source, session.next_cursor, session.has_more, session.loading]);
         if (state.history === undefined || force || historyKey !== state.historyKey) { state.history = historyControl(session); state.historyKey = historyKey; }
         if (state.history) desired.push(state.history);
       }
@@ -56,10 +56,11 @@ window.CB.timeline = ({ messageNode, historyControl, emptyState, dayLine, availa
         const message = messages[index], raw = String(message.id ?? `index:${index}`), nth = seen.get(raw) || 0; seen.set(raw, nth + 1);
         const key = `${raw}:${nth}`, before = index > start ? messages[index - 1] : null;
         const day = dayLine(message, before), first = !before || before.side !== message.side || (before.sender || '') !== (message.sender || '') || Boolean(day);
-        const signature = signatureOf([message, session.title, session.source, available(), first, day]);
+        const last = index === messages.length - 1 && Boolean(message.preview);
+        const signature = signatureOf([message, session.title, session.source, available(), first, day, last, last && session.loading]);
         let cached = state.nodes.get(key);
         if (!cached || cached.signature !== signature || (force && message.emoji_md5)) {
-          cached = { signature, node: messageNode(message, session, { first }), day: day ? el('div', 'when', day) : null };
+          cached = { signature, node: messageNode(message, session, { first, last }), day: day ? el('div', 'when', day) : null };
           if (state.started && !state.nodes.has(key) && index === messages.length - 1) cached.node.classList.add('message-new');
         }
         const open = index > answered && index >= messages.length - 12;
@@ -69,7 +70,7 @@ window.CB.timeline = ({ messageNode, historyControl, emptyState, dayLine, availa
         desired.push(cached.node); nodes.set(key, cached);
       }
       state.started = true;
-    } else desired.push(emptyState());
+    } else desired.push(emptyState(session));
     const keep = new Set(desired);
     for (const child of [...host.children]) if (!keep.has(child)) { state.observer.unobserve(child); child.remove(); }
     let cursor = host.firstChild;

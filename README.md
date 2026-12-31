@@ -1,35 +1,46 @@
-# ChatBot 2.8.0
+# ChatBot · 桌面对话助手
 
-本地微信对话助手。以聊天记录为上下文，生成可检查的判断、候选回复、话题建议与会话记忆。Windows 使用 Python/PySide6 后端和本地 HTML/JavaScript 界面。
+[下载 Windows 与 macOS 版](https://github.com/Tudor1713/ChatBot/releases/latest) · [2.9.0 更新记录](docs/releases/2.9.0.md) · [数据如何使用](docs/PRIVACY.md) · [开发指南](docs/DEVELOPMENT.md)
 
-[下载 Windows 版](https://github.com/Tudor1713/ChatBot/releases/latest) · [版本发布与升级](docs/RELEASING.md)
+对方说「开头有点抽象，今晚能过一遍吗？」一条消息里有两件事。ChatBot 把原话放在左页，右页把需要回应的事拆开。你可以直接答应，先追问场景，或改约一个时间。五条草稿各有不同的接法，挑中一句就能就地改字。
 
-## 启动
+![ChatBot 演示模式，左页是项目讨论，右页是对话解读和五种回复方案](docs/images/workspace.png)
 
-安装目录运行 `ChatBot.exe`，或双击桌面 `ChatBot` 快捷方式。源码目录也提供 `启动ChatBot.cmd`。同一份数据只运行一个实例；重复启动会唤回原窗口。
+*演示模式中的虚构会话。图中所有消息和建议都来自内置样例。*
 
-工作台保留一个主界面，设置抽屉提供模型、自动回复、记忆、人物和外观五页。首次使用请填写自己的 Base URL、模型名与 API Key；旧用户保留原来的加密凭证。前端按需显示聊天记录，不改变后台分析使用的上下文。
+## 从一条消息开始
 
-## 2.8.0 更新
+| 你想做的事 | 在工作台里 |
+| --- | --- |
+| 找到这次谈话的重点 | 对照原文和右页的解读，展开「依据」回看上下文 |
+| 换个说法 | 在选中的卡片上修改，或输入「先别答应」「更短一点」换一批 |
+| 接起以前的话题 | 打开「话题」看之前提过的事，在「目的与记忆」里维护这段关系的背景 |
+| 留给自己最后决定 | 复制文字，或把改好的草稿填入聊天输入框，确认之后再发 |
 
-- 界面重做成一本摊开的书：左页是聊天，右页先用一两句话说清对方的意思，再给五条回复。
-- 回复可以直接在卡片里改，改完的那句填进微信。
-- 回复写好就先显示，不等判断和话题；每次都先弄清对方在等什么，再决定怎么回。
-- 新的开场影片：月夜海面下的两头鲸，一声传给另一声，最后落成标志。
+起草、判断和话题整理可以同时进行。哪一部分先完成，哪一部分就先显示。新消息到达时，正在编辑的文字会保留。自动回复需要单独开启，可按会话设置名单、间隔和条数上限。
 
-## 数据与更新
+## 2.9.0 的消息来源
 
-用户配置、加密凭证、记忆和历史在安装目录 `data/`，更新程序时保留该目录。自动回复只有明确开启后才使用；验证版本用合成数据和本机模型模拟服务，避免收费调用。
+- **微信**　Windows 支持窗口识别、已有的本机数据库连接和导入归档。macOS 可使用导入记录，原生微信窗口读取与发送限 Windows。
+- **小红书、抖音、X**　「设置 → 平台」里分别打开官方网页登录。默认先读列表预览，打开会话或加入自动回复名单后再读取正文。各站点的登录状态分开保存。
+- **网页接入的验证范围**　三个站点均使用本地仿真页检查过会话读取、填入和发送流程。真实账号登录后的页面与真实联系人收发尚未验证。网页改版可能影响识别，详见[本版记录](docs/releases/2.9.0.md)。
 
-自动检查仅获取公开 GitHub 版本信息，不上传任何聊天或密钥。新用户的发行包不含个人配置和数据。数据库模式需要有效的本机连接配置；也可选择微信窗口 OCR 或导入归档。
+## 安装与升级
 
-## 开发资料
+1. 在[正式发行页](https://github.com/Tudor1713/ChatBot/releases/latest)选择 Windows ZIP 或 macOS 对应架构的 ZIP，完整解压。Windows 运行 `ChatBot.exe`，macOS 打开 `ChatBot.app`。
+2. 首次在「设置 → 模型」填写服务地址、模型名和 API Key。选择会话来源，先用一条对话试写草稿。
+3. Windows 升级时先退出程序，保留原目录里的 `data/`，再替换程序文件。更新入口只检查正式版本，下载和安装由你确认。[升级与校验方法](docs/RELEASING.md)
 
-- [前后端结构](docs/ARCHITECTURE.md)
-- [构建与检查](docs/DEVELOPMENT.md)
-- [数据说明](docs/PRIVACY.md)
-- [发行说明](docs/releases/2.8.0.md)
-- [工程检查点](docs/PROJECT_MEMORY.md)
-- [验证记录](docs/testing/ChatBot.tdd.md)
+配置、会话记忆和历史保存在本机。启用分析时，所需的对话上下文会发给你选择的模型服务。GitHub 版本检查只读取公开发行信息。各项数据的保存位置与使用范围见[数据说明](docs/PRIVACY.md)。
 
-项目内容、代码与文档均归属本项目 ChatBot，版权声明见 `LICENSE`；运行时依赖的来源与许可证见 `THIRD_PARTY_NOTICES.md`。
+## 开发与演示
+
+项目使用 Python、PySide6 和 QtWebEngine。按[开发指南](docs/DEVELOPMENT.md)准备好环境后，可以用内置示例查看界面，也可以离线检查消息处理逻辑。
+
+```powershell
+.\.venv\Scripts\python.exe src/main.py --demo
+.\.venv\Scripts\python.exe -m unittest discover -s tests
+.\.venv\Scripts\python.exe scripts/smoke_social.py
+```
+
+[程序结构](docs/ARCHITECTURE.md) · [测试记录](docs/testing/ChatBot.tdd.md) · [版本历史](CHANGELOG.md) · [工程记录](docs/PROJECT_MEMORY.md) · [许可](LICENSE) · [第三方依赖](THIRD_PARTY_NOTICES.md)

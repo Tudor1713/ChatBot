@@ -4,12 +4,12 @@
 (() => {
   const CB = window.CB, { $, el, add, icon, button, toast, errorText } = CB;
   const demo = new URLSearchParams(location.search).get('demo') === '1';
-  const blank = () => ({ config: { base_url: '', model_name: '', has_api_key: false, relationship: '朋友', style: '自然简洁', auto_analyze: true, context_limit: 30, save_history: false, always_on_top: false, source: 'ocr', weflow_url: 'http://127.0.0.1:5031', debounce_ms: 1800 }, status: { capture: 'idle', analysis: 'idle', detail: '', last_error: '', source: 'ocr' }, auto_reply: { enabled: false, paused: false, status: 'off', detail: '', allowlist: [], group_mode: 'mention_only', debounce_seconds: 4, cooldown_seconds: 45, hourly_limit: 8, daily_limit: 40, sent_hour: 0, sent_day: 0, recent: [] }, sessions: [], current_session: null, analysis: null, personas: { selected: [], labels: [], max: 3 }, appearance: null, version: '2.8.0' });
+  const blank = () => ({ config: { base_url: '', model_name: '', has_api_key: false, relationship: '朋友', style: '自然简洁', auto_analyze: true, context_limit: 30, save_history: false, always_on_top: false, source: 'ocr', weflow_url: 'http://127.0.0.1:5031', debounce_ms: 1800 }, status: { capture: 'idle', analysis: 'idle', detail: '', last_error: '', source: 'ocr' }, auto_reply: { enabled: false, paused: false, status: 'off', detail: '', allowlist: [], group_mode: 'mention_only', debounce_seconds: 4, cooldown_seconds: 45, hourly_limit: 8, daily_limit: 40, sent_hour: 0, sent_day: 0, recent: [] }, sessions: [], current_session: null, analysis: null, personas: { selected: [], labels: [], max: 3 }, appearance: null, version: '2.9.0' });
   let state = blank(), bridge = null, shell = null, online = false, ready = false, compact = innerWidth <= 640, counter = 0, queued = false, force = false;
   const pending = new Map();
 
   // ---- 通话 -----------------------------------------------------------------
-  const SLOW = { import_chat_records: 600, analyze: 180, regenerate_replies: 180, test_connection: 180, transcribe_voice: 180, analyze_image: 180, style_learn: 180 };
+  const SLOW = { import_chat_records: 600, analyze: 180, regenerate_replies: 180, test_connection: 180, fill_reply: 60, fill_history_reply: 60, load_session_messages: 70, load_media: 70, transcribe_voice: 180, analyze_image: 180, style_learn: 180 };
   function rpc(method, params = {}) {
     if (demo) return CB.demo.request(method, params);
     if (!bridge) return Promise.reject(new Error('要从 ChatBot 的图标打开'));
@@ -35,11 +35,22 @@
 
   // ---- 标题栏和外观 -----------------------------------------------------------
   const CAPTURE = { idle: ['开始读取', ''], searching: ['在找微信', 'stale'], live: ['在读微信', 'live'], waiting: ['等微信', 'stale'], paused: ['已暂停', ''], error: ['读不到', 'err'] };
-  const live = () => ['live', 'searching'].includes(state.status.capture);
+  const watching = () => ['live', 'searching'].includes(state.status.capture);
+  const stuck = () => state.status.capture === 'error' && state.config.source !== 'archive';   // 微信读不到：点一下是重试，不是暂停
+  const live = () => watching() || app.sites.connected().some(site => site.state !== 'paused');
+  /* 标题栏那一格：只连了微信就说微信；连了别的，说一共在读几家；哪家要登录就先说哪家 */
+  function reading() {
+    const archive = state.config.source === 'archive', own = archive ? ['选记录', ''] : CAPTURE[state.status.capture] || CAPTURE.idle, need = app.sites.trouble(), sites = app.sites.live();
+    if (need) return [app.sites.join('', need.id, app.sites.stateText(need.id)), 'err', app.sites.join('打开', need.id)];
+    if (!app.sites.connected().some(site => site.state !== 'paused')) return own;
+    if (stuck()) return ['读不到微信', 'err', `${state.status.detail ? `${state.status.detail} · ` : ''}点一下重试`];
+    const names = [...(state.status.capture === 'live' ? ['微信'] : []), ...sites.map(site => site.name)];
+    return names.length ? [names.length === 1 ? app.sites.join('在读', sites[0]?.id) : `在读 ${names.length} 家`, 'live', `${names.join('、')} · 点一下暂停`] : own;
+  }
   function chrome() {
-    const archive = state.config.source === 'archive', [text, dot] = archive ? ['选记录', ''] : CAPTURE[state.status.capture] || CAPTURE.idle, b = $('#status-toggle');
+    const archive = state.config.source === 'archive', [text, dot, says] = reading(), b = $('#status-toggle');
     b.disabled = !available(); b.hidden = !configured(); b.replaceChildren(el('i', `dot ${dot}`), el('span', 'label', text));
-    b.title = archive ? '选一段记录' : live() ? '点一下暂停' : state.status.detail && state.status.capture === 'error' ? state.status.detail : '点一下开始读'; b.setAttribute('aria-label', `${text}，${b.title}`);
+    b.title = says ? says : archive ? '选一段记录' : live() ? '点一下暂停' : state.status.detail && state.status.capture === 'error' ? state.status.detail : '点一下开始读'; b.setAttribute('aria-label', `${text}，${b.title}`);
     app.auto.pill($('#auto-reply-pill'));
     const small = $('#compact-button'); $('#app').classList.toggle('compact', compact); small.replaceChildren(icon(compact ? 'expand' : 'float')); small.title = compact ? '回到大窗' : '悬浮小窗'; small.setAttribute('aria-label', small.title);
     const a = state.appearance || {}, html = document.documentElement;
@@ -51,7 +62,7 @@
   const available = () => online || demo;
 
   function paint(all) {
-    chrome(); app.settings.render(all); app.catalog.onState(state);
+    chrome(); app.sites.onState(); app.settings.render(all); app.catalog.onState(state);
     if (!ready && !demo) return;
     const main = $('#main');
     if (!configured()) { if (!$('#onboarding-form', main)) main.replaceChildren(app.settings.onboarding()); return; }
@@ -60,8 +71,8 @@
     app.talk.render(book.children[0], all); app.read.render(book.children[1], all);
   }
 
-  const app = { rpc, sync, action, setState, getState: () => state, render, available, live, demo, go: () => { app.settings.close(); render(true); $('#main').focus({ preventScroll: true }); }, playOpening: () => CB.opening.play() };
-  app.auto = CB.auto(app); app.people = CB.people(app); app.settings = CB.settings(app); app.catalog = CB.catalog(app); app.talk = CB.talk(app); app.read = CB.read(app);
+  const app = { rpc, sync, action, setState, getState: () => state, render, available, live, demo, go: () => { app.sites.close(); app.settings.close(); render(true); $('#main').focus({ preventScroll: true }); }, playOpening: () => CB.opening.play() };
+  app.sites = CB.sites(app); app.auto = CB.auto(app); app.people = CB.people(app); app.settings = CB.settings(app); app.catalog = CB.catalog(app); app.talk = CB.talk(app); app.read = CB.read(app);
   CB.app = app;
 
   // ---- 窗口 -----------------------------------------------------------------
@@ -101,7 +112,7 @@
   $('#settings-button').append(icon('settings'));
   $('#settings-button').addEventListener('click', () => app.settings.tab ? app.settings.close() : app.settings.open('settings'));
   $('#compact-button').addEventListener('click', async () => { const enabled = !compact; try { await rpc('set_compact', { enabled }); compact = enabled; render(true); } catch (err) { toast(errorText(err), 'error'); } });
-  $('#status-toggle').addEventListener('click', () => { if (state.config.source === 'archive') { app.catalog.open(); return; } action(live() ? 'pause_capture' : 'start_capture').catch(err => toast(errorText(err), 'error')); });
+  $('#status-toggle').addEventListener('click', () => { const need = app.sites.trouble(); if (need) { app.sites.open(need.id).catch(err => toast(errorText(err), 'error')); return; } if (state.config.source === 'archive' && !app.sites.connected().length) { app.catalog.open(); return; } action(live() && !stuck() ? 'pause_capture' : 'start_capture').catch(err => toast(errorText(err), 'error')); });
   $('#auto-reply-pill').addEventListener('click', () => app.settings.open('auto-reply'));
   $('.brand').addEventListener('click', e => { e.preventDefault(); app.go(); });
   $('#editor').addEventListener('mousedown', e => { if (e.target !== $('#editor')) return; const r = $('#editor').getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) $('#editor').close(); });
@@ -109,8 +120,9 @@
     if (e.isComposing || document.querySelector('dialog[open]')) return;
     const cmd = e.ctrlKey || e.metaKey;
     if (cmd && e.key === ',') { e.preventDefault(); app.settings.tab ? app.settings.close() : app.settings.open('settings'); return; }
-    if (cmd && e.key.toLowerCase() === 'k' && configured()) { e.preventDefault(); app.settings.close(); app.catalog.open(); return; }
+    if (cmd && e.key.toLowerCase() === 'k' && configured()) { e.preventDefault(); app.sites.close(); app.settings.close(); app.catalog.open(); return; }
     if (e.key === 'Escape' && app.settings.tab) { app.settings.close(); return; }
+    if (app.sites.shown) { if (e.key === 'Escape') app.sites.close(); return; }
     if (!app.settings.tab && configured() && app.read.key(e)) e.preventDefault();
   });
   addEventListener('resize', () => { const next = innerWidth <= 640; if (next !== compact) { compact = next; render(); } });

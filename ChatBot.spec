@@ -4,7 +4,8 @@ from pathlib import Path
 import sys
 
 root = Path(SPECPATH)
-datas = [(str(root / 'ui'), 'ui'), (str(root / 'THIRD_PARTY_NOTICES.md'), '.')]
+datas = [(str(root / 'ui'), 'ui'), (str(root / 'THIRD_PARTY_NOTICES.md'), '.'),
+         (str(root / 'src/desk/social/page'), 'desk/social/page')]
 binaries, hiddenimports = [], []
 for module in ('rapidocr_onnxruntime', 'sqlcipher3', 'zstandard', *(['windows_capture'] if sys.platform == 'win32' else ['keyring'] if sys.platform == 'darwin' else [])):
     d, b, h = collect_all(module)

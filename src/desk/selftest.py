@@ -34,6 +34,11 @@ def run_self_test(report_file):
         if zstandard.ZstdDecompressor().decompress(zstandard.ZstdCompressor().compress(b'synthetic')) != b'synthetic':
             raise RuntimeError('Bundled Zstandard decoder is unavailable')
         report['checks'].append('zstandard_import')
+        from desk.social.scripts import build
+        from desk.social.sites import SITES
+        if any('run()' not in build(name, {'do': 'read'}) for name in SITES):
+            raise RuntimeError('Bundled platform page scripts are unavailable')
+        report['checks'].append('social_page_scripts')
         pdf = io.BytesIO()
         writer = PdfWriter()
         writer.add_blank_page(width=72, height=72)

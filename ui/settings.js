@@ -4,12 +4,12 @@
 window.CB.settings = app => {
   const { $, el, add, icon, button, iconButton, toast, tabs, toggle, line, tip, select, group, fold, dialog, ask, errorText } = window.CB;
   const { rpc, sync, setState, getState, available, demo } = app;
-  const TABS = [['settings', '模型'], ['auto-reply', '自动回复'], ['memory', '记忆'], ['personas', '人物'], ['appearance', '外观']];
+  const TABS = [['settings', '模型'], ['sites', '平台'], ['auto-reply', '自动回复'], ['memory', '记忆'], ['personas', '人物'], ['appearance', '外观']];
   const drawer = $('#drawer'), scrim = $('#drawer-scrim');
   let tab = null, lastKey = null, timer = null, back = null, revision = 0;
 
   function open(next = 'settings') {
-    clearTimeout(timer); if (!tab) back = document.activeElement;
+    app.sites.close(); clearTimeout(timer); if (!tab) back = document.activeElement;
     tab = next; lastKey = null; drawer.hidden = scrim.hidden = false; drawer.setAttribute('aria-hidden', 'false'); drawer.offsetWidth;
     drawer.classList.add('open'); scrim.classList.add('open'); render(true);
     $('.drawer-head .tab[aria-selected="true"]', drawer)?.focus({ preventScroll: true });
@@ -24,6 +24,7 @@ window.CB.settings = app => {
     const s = getState();
     if (tab === 'settings') return [s.config, s.capabilities, s.model_profile, s.auto_analyze_selected, s.updates?.status, s.version, available()];
     if (tab === 'auto-reply') return [s.auto_reply, s.current_session?.id, s.current_session?.active, s.status.capture, available()];
+    if (tab === 'sites') return [s.social, s.config.social_read, available()];
     if (tab === 'memory') return [revision, s.my_style, s.memory_auto];
     if (tab === 'personas') return [s.personas?.max];
     return [s.appearance];
@@ -35,7 +36,7 @@ window.CB.settings = app => {
     const typing = same && drawer.contains(document.activeElement) && document.activeElement.matches('input:not([type=checkbox]),textarea,[contenteditable]');
     if (typing && !force) return;
     lastKey = key;
-    const body = el('div', 'drawer-body'), page = { settings, 'auto-reply': app.auto.render, memory: app.people.memoryTab, personas: app.people.personaTab, appearance }[tab](), focus = drawer.contains(document.activeElement) && document.activeElement.dataset.tab;
+    const body = el('div', 'drawer-body'), page = { settings, sites: app.sites.render, 'auto-reply': app.auto.render, memory: app.people.memoryTab, personas: app.people.personaTab, appearance }[tab](), focus = drawer.contains(document.activeElement) && document.activeElement.dataset.tab;
     add(body, page.body || page);
     drawer.replaceChildren(...[add(el('div', 'drawer-head'), tabs(TABS, tab, id => { tab = id; render(true); $(`.drawer-head [data-tab="${id}"]`, drawer)?.focus({ preventScroll: true }); }, '设置'), iconButton('关闭 Esc', 'x', close)), body, page.foot].filter(Boolean));
     for (const d of drawer.querySelectorAll('details[data-fold]')) if (folds.includes(d.dataset.fold)) d.open = true;

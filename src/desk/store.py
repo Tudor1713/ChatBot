@@ -33,6 +33,8 @@ DEFAULTS = {
     'auto_analyze_scope': 'all', 'auto_analyze_wait': 0, 'auto_analyze_count': 0,
     # 起草回复时参考的高情商人物/方法卡片，存内置 id，逗号分隔。
     'personas': '',
+    # 连着哪几个平台的私信（xhs / douyin / x，逗号分隔）；新私信要不要直接打开读全文。
+    'social_sites': '', 'social_read': False,
 }
 SECRETS = ('api_key', 'reply_api_key', 'weflow_token', 'vision_api_key', 'stt_api_key', 'work_api_key')
 
@@ -246,6 +248,16 @@ class Store:
             self.config['personas'] = ','.join(normalize_personas(ids))
             _atomic(self.directory / 'config.json', self.config)
             return self.config['personas']
+
+    def set_social(self, sites=None, read=None):
+        """只改平台这两项，和 set_personas 一样不碰别的。"""
+        from .social.sites import SITES
+        with self.lock:
+            if sites is not None:
+                self.config['social_sites'] = ','.join(name for name in SITES if name in sites)
+            if read is not None:
+                self.config['social_read'] = bool(read)
+            _atomic(self.directory / 'config.json', self.config)
 
     def _save_kb(self):
         _atomic(self.directory / 'knowledge.json', {'notes': self.notes, 'contacts': self.contacts})

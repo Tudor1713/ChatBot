@@ -1,0 +1,47 @@
+<!doctype html><meta charset="utf-8"><title>消息 - 小红书</title>
+<style>body{margin:0;font:14px sans-serif;display:flex;height:100vh}.xhs-im-conv-list{width:300px;height:100%;display:flex;flex-direction:column}.xhs-im-conv-list__scroll{overflow:auto;flex:1}.xhs-im-conv-item{padding:12px;height:52px;border-bottom:1px solid #eee}.win{flex:1;display:flex;flex-direction:column}.xhs-im-msg-list{flex:1;overflow:auto}.chat-item{padding:10px;min-height:40px}.chat-item__content--right{text-align:right}.xhs-im-input-bar-editor{min-height:40px;border:1px solid #ccc}.login-modal{position:fixed;inset:100px;background:#fff}</style>
+<div id="app"></div>
+<script src="/mock.js"></script>
+<script>
+const logged = !location.search.includes('guest') && localStorage.guest !== '1';
+window.__INITIAL_STATE__ = { user: { loggedIn: { _value: logged }, userInfo: { _value: { userId: 'me-1', nickname: '小满' } } } };
+mock.add('c-lin', '林以宁', [['other', '你上次说的那家店叫什么', 1500], ['me', '叫青山', 1490], ['other', '周末去吗', 3]]);
+mock.add('c-zhou', '周南', [['me', '收到', 3000], ['other', '谢谢', 2990]]);
+mock.add('g-book', '读书会', [['other', '下周读哪本', 200, { name: '阿庆' }]], { group: true });
+mock.add('s-1', '陌生的朋友', [['other', '请问在哪里买的', 600]], { stranger: true, unread: 1 });
+let inFolder = false; const app = document.getElementById('app');
+const make = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+let editor;
+function row(t, folder) {
+  const last = t.messages.at(-1), n = make('div', 'xhs-im-conv-item' + (mock.open === t.id ? ' xhs-im-conv-item--active' : ''));
+  n.dataset.convId = folder ? '__stranger_folder__' : t.id; n.dataset.convKind = folder ? 'stranger-folder' : t.group ? 'group' : 'c2c';
+  n.append(make('span', 'xhs-im-conv-item__name', folder ? '陌生人消息' : t.title));
+  const summary = make('span', 'xhs-im-conv-item__summary-text'); summary.textContent = (folder ? `${t.title}：` : t.group ? `${last.name || '我'}：` : '') + last.text; n.append(summary);
+  n.append(make('span', 'xhs-im-conv-item__time', Date.now() - last.at < 120000 ? '刚刚' : Date.now() - last.at < 6e7 && new Date(last.at).getDate() === new Date().getDate() ? mock.clock(last.at) : '昨天'));
+  if (t.unread) n.append(make('span', 'xhs-im-conv-item__badge', t.unread));
+  n.addEventListener('click', () => { if (folder) { inFolder = true; draw(); } else { history.replaceState({}, '', '/chat/' + t.id); mock.select(t.id); } }); return n;
+}
+function draw() {
+  if (!logged) { app.innerHTML = location.pathname.startsWith('/chat') ? '<span>消息</span>' : '<div class="login-modal">登录</div>'; return; }
+  const keep = editor?.textContent || '', list = make('div', 'xhs-im-conv-list'), scroll = make('div', 'xhs-im-conv-list__scroll'), all = [...mock.talks.values()];
+  if (inFolder) { const b = make('button', 'xhs-im-conv-list__back-btn', '返回'); b.onclick = () => { inFolder = false; draw(); }; list.append(b, make('b', 'xhs-im-conv-list__stranger-title', '陌生人消息')); all.filter(t => t.stranger).forEach(t => scroll.append(row(t))); }
+  else { const s = all.find(t => t.stranger); if (s) scroll.append(row(s, true)); all.filter(t => !t.stranger).forEach(t => scroll.append(row(t))); }
+  list.append(scroll); app.replaceChildren(list); app.style.cssText = 'display:flex;flex:1';
+  const t = mock.talks.get(mock.open); app._vnode = null; if (!t) { editor = null; return; }
+  const win = make('div', 'win'), log = make('div', 'xhs-im-msg-list'), nodes = []; win.append(make('div', 'xhs-im-chat-window__header-name', t.title), log);
+  let before = 0;
+  for (const m of t.messages) {
+    if (m.at - before > 300000) log.append(make('div', 'xhs-im-msg-list__time-divider', new Date(m.at).toDateString() === new Date().toDateString() ? mock.clock(m.at) : `昨天 ${mock.clock(m.at)}`)); before = m.at;
+    const item = make('div', 'chat-item'); item.dataset.messageId = m.id; item.dataset.contentType = m.image ? 2 : m.sticker ? 7 : 1;
+    const content = make('div', `chat-item__content chat-item__content--${m.side === 'me' ? 'right' : 'left'}`); if (m.name) content.append(make('span', 'chat-item__nickname', m.name));
+    if (m.image || m.sticker) { const box = make('div', m.image ? 'xhs-im-bubble__image' : 'xhs-im-bubble__emoji'), img = make('img'); img.src = m.image || m.sticker; box.append(img); content.append(box); } else { const text = make('div', 'xhs-im-bubble__text'); text.innerHTML = m.html || ''; if (!m.html) text.textContent = m.text; content.append(text); }
+    if (m.sending) content.append(make('i', 'chat-item__status-loading')); if (m.failed) content.append(make('i', 'chat-item__status-btn--failed'));
+    item.append(content); log.append(item); nodes.push({ component: { props: { message: { messageId: m.id, createTime: m.at }, myUid: 'me-1' } } });
+  }
+  app._vnode = { component: { props: {}, subTree: { children: [{ children: nodes }] } } };
+  editor = make('div', 'xhs-im-input-bar-editor'); editor.contentEditable = 'true'; editor.dataset.placeholder = '发消息...'; editor.textContent = keep;
+  editor.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const text = editor.innerText.trim(); if (text && mock.send(text) && !window.__stuck) editor.textContent = ''; } });
+  win.append(editor); app.append(win); log.scrollTop = log.scrollHeight;
+}
+mock.on(draw); draw(); if (location.pathname.split('/')[2]) mock.select(location.pathname.split('/')[2]);
+</script>

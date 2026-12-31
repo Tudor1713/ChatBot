@@ -6,7 +6,7 @@ window.CB.catalog = app => {
   const { rpc, sync, getState, available } = app;
   const ROW = 60, host = $('#session-catalog');
   const s = { items: [], query: '', filter: 'all', cursor: null, more: false, total: null, busy: false, serial: 0, multi: false, picked: new Map(), done: null, at: 0, error: '', detail: '' };
-  let timer = null, importing = '';
+  let timer = null, importing = '', social = null;
 
   const nameOf = item => String(item.title || item.name || item.display_name || item.remark || '未命名');
   const isGroup = item => Boolean(item.type === 'group' || item.is_group || String(item.id).endsWith('@chatroom'));
@@ -17,9 +17,9 @@ window.CB.catalog = app => {
     return !mark || String(raw).startsWith(mark) ? String(raw) : `${mark} ${raw}`.trim();
   }
 
-  function open(done = null, { multi = false, selected = [] } = {}) {
+  function open(done = null, { multi = false, selected = [], filter = 'all' } = {}) {
     if (host.open) { $('#session-search')?.focus({ preventScroll: true }); return; }
-    Object.assign(s, { items: [], query: '', filter: 'all', cursor: null, more: false, busy: false, done, multi, at: 0, error: '', detail: '' }); s.serial++;
+    Object.assign(s, { items: [], query: '', filter, cursor: null, more: false, busy: false, done, multi, at: 0, error: '', detail: '' }); s.serial++;
     s.picked = new Map(selected.map(item => [String(item.session_id), { ...item, session_id: String(item.session_id), type: item.type || (item.is_group ? 'group' : 'private') }]));
     const input = el('input'); input.id = 'session-search'; input.type = 'search'; input.placeholder = '好友或群聊'; input.autocomplete = 'off'; input.spellcheck = false; input.setAttribute('aria-label', '搜索会话');
     input.addEventListener('input', () => { clearTimeout(timer); s.query = input.value; s.serial++; s.busy = false; timer = setTimeout(() => fetchPage(true), 200); });
@@ -58,8 +58,9 @@ window.CB.catalog = app => {
     const id = String(item.id);
     if (s.multi) {
       if (s.picked.has(id)) s.picked.delete(id);
-      else {   // 屏幕识别的会话一次只能有一个，不能和别的来源混用
-        if (item.source === 'ocr' || [...s.picked.values()].some(entry => entry.source === 'ocr')) s.picked.clear();
+      else {   // 屏幕识别的微信会话一次只能有一个，不能和微信的别的来源混用
+        const wechat = [...s.picked.values()].filter(entry => !app.sites.is(entry.source));
+        if (!app.sites.is(item.source) && (item.source === 'ocr' || wechat.some(entry => entry.source === 'ocr'))) for (const entry of wechat) s.picked.delete(entry.session_id);
         s.picked.set(id, { session_id: id, title: nameOf(item), is_group: isGroup(item), type: isGroup(item) ? 'group' : 'private', source: item.source, ...(item.auto_reply_type_known === false ? { type: undefined, auto_reply_type_known: false } : {}) });
       }
       paint(); return;
@@ -70,8 +71,8 @@ window.CB.catalog = app => {
   }
   function rowOf(item, index) {
     const id = String(item.id), on = s.multi ? s.picked.has(id) : id === String(getState().current_session?.id), name = nameOf(item);
-    const row = add(el('button', `catalog-row${on ? ' selected' : ''}${index === s.at ? ' cursor' : ''}`), add(el('span', 'avatar'), isGroup(item) ? icon('people', 16) : el('span', '', name.slice(0, 1))),
-      add(el('span', 'catalog-copy'), add(el('span', 'catalog-title'), el('span', '', name)), el('span', 'catalog-preview', previewOf(item))),
+    const row = add(el('button', `catalog-row${on ? ' selected' : ''}${index === s.at ? ' cursor' : ''}`), add(el('span', 'avatar'), isGroup(item) ? icon('people', 16) : el('span', '', name.slice(0, 1)), app.sites.mark(item.source)),
+      add(el('span', 'catalog-copy'), add(el('span', 'catalog-title'), el('span', '', name), item.unread ? el('span', 'num unread', item.unread) : null), el('span', 'catalog-preview', previewOf(item))),
       s.multi ? add(el('span', 'tick'), icon('check', 12)) : el('time', '', when(item.updated || item.timestamp, true)));
     row.type = 'button'; row.tabIndex = -1; row.dataset.sessionId = id; if (s.multi) row.setAttribute('aria-pressed', String(on));
     row.addEventListener('click', () => choose(item, row)); return row;
@@ -81,11 +82,11 @@ window.CB.catalog = app => {
     const list = $('.catalog-list', host), items = rows(), top = list.scrollTop, many = items.length > 80;
     const from = many ? Math.max(0, Math.floor(top / ROW) - 6) : 0, to = many ? Math.min(items.length, from + 40) : items.length;
     const gap = n => { const space = el('div'); space.style.height = `${n * ROW}px`; return space; };
-    const kinds = [['all', '全部'], ['wechat_db', '微信'], ...(getState().config.source === 'weflow' ? [['weflow', 'WeFlow']] : []), ['import', '导入的'], ['collected', '读过的']];
+    const kinds = [['all', '全部'], ['wechat_db', '微信'], ...app.sites.connected().map(site => [site.id, site.name]), ...(getState().config.source === 'weflow' ? [['weflow', 'WeFlow']] : []), ['import', '导入的'], ['collected', '读过的']];
     $('.sources', host).replaceChildren(...(s.multi ? [] : [tabs(kinds, s.filter, id => { s.filter = id; s.serial++; s.busy = false; fetchPage(true); }, '来源')]));
     const body = [];
     if (s.error) body.push(alertBar(s.error, button('重试', null, () => fetchPage(true), { cls: 'btn-sm' })));
-    else if (s.detail && !s.busy) body.push(alertBar(s.detail, button('去设置', null, () => { host.close(); app.settings.open('settings'); }, { cls: 'btn-sm' })));
+    else if (s.detail && !s.busy) body.push(alertBar(s.detail, app.sites.is(s.filter) ? button('打开', null, () => { host.close(); return app.sites.open(s.filter); }, { cls: 'btn-sm' }) : button('去设置', null, () => { host.close(); app.settings.open('settings'); }, { cls: 'btn-sm' })));
     if (from) body.push(gap(from));
     items.slice(from, to).forEach((item, i) => body.push(rowOf(item, from + i)));
     if (to < items.length) body.push(gap(items.length - to));
@@ -131,6 +132,8 @@ window.CB.catalog = app => {
   function onState(state) {
     if (importing) { const p = state.catalog?.progress; if (p) { importing = `${Number(p.sessions || 0)} 个会话 · ${Number(p.messages || 0)} 条`; const n = $('.catalog-foot .count', host); if (n) n.textContent = importing; } }
     if (host.open && merge(state.catalog?.preview_updates)) paint();
+    const key = JSON.stringify((state.social || []).map(site => [site.id, site.state, site.unread])), moved = social !== null && key !== social; social = key;
+    if (moved && host.open && !s.busy && !s.query && (s.filter === 'all' || app.sites.is(s.filter)) && $('.catalog-list', host).scrollTop < ROW && s.items.length <= 24) fetchPage(true);
   }
   return { open, onState, isGroup };
 };

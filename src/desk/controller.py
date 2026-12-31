@@ -37,6 +37,10 @@ from .memory import MemoryStore, SELF as MEMORY_SELF
 from .reply_history import ReplyHistory
 from .session_profiles import SessionProfiles
 from .stickers import DESCRIBE_PROMPT, StickerNotes, fetch_sticker
+from .social.images import fetch as fetch_social
+from .social.errors import Moved, SocialError
+from .social.link import SocialLink
+from .social.sites import SITES, is_social, site_of
 from core.style import style_prompt
 from core import personas as persona_library
 
@@ -54,7 +58,7 @@ SKIP_REASONS = {
 }
 
 
-class Controller(QObject):
+class Controller(SocialLink, QObject):
     stateChanged = Signal(dict)
     toast = Signal(str, str)
     captureEvent = Signal(str, dict)
@@ -234,14 +238,12 @@ class Controller(QObject):
         now = time.time()
         sent = self.auto_guard.snapshot().get('sent', [])
         enabled = self.auto_policy['enabled']
-        visible_allowed = (any(item.get('source') == 'wechat_db' for item in self.auto_allowlist)
-                           if self.store.config['source'] == 'wechat_db' else
-                           any(item['session_id'] == self.live_id for item in self.auto_allowlist))
-        waiting_for_target = enabled and not self.auto_paused and self.status['capture'] == 'live' and not visible_allowed
-        status = ('off' if not enabled else 'paused' if self.auto_paused else
-                  'running' if self.status['capture'] == 'live' and visible_allowed else 'blocked')
+        reachable = any(self._target_live(item.get('source'), item['session_id']) for item in self.auto_allowlist)
+        by_screen = any(not is_social(item.get('source')) for item in self.auto_allowlist)
+        waiting_for_target = enabled and not self.auto_paused and by_screen and self.status['capture'] == 'live' and not reachable
+        status = ('off' if not enabled else 'paused' if self.auto_paused else 'running' if reachable else 'blocked')
         detail = ('微信当前显示的会话不在自动回复名单中；请切回允许会话并保持聊天尾部可见。'
-                  if waiting_for_target else self.auto_detail)
+                  if waiting_for_target else enabled and not self.auto_paused and self._social_trouble() or self.auto_detail)
         return {'enabled': enabled, 'paused': self.auto_paused, 'status': status,
                 'detail': detail, 'waiting_for_target': waiting_for_target,
                 'allowlist': copy.deepcopy(self.auto_allowlist),
@@ -320,6 +322,8 @@ class Controller(QObject):
             self.catchup = {**self.catchup, 'status': 'skipped', 'reason': '一次性历史补回已停止。'}
         if hasattr(self.capture, 'cancel_pending_writes'):
             self.capture.cancel_pending_writes()
+        if self.social:
+            self.social.cancel()
 
     def _configure_auto(self, params):
         entries = params.get('allowlist')
@@ -345,13 +349,16 @@ class Controller(QObject):
                               and item.get('source') == 'wechat_db'), None)
                 if not meta and saved and self.store.config['source'] == 'wechat_db':
                     meta = self._verify_saved_db_auto_target(saved)
+                meta = meta or self._saved_social_target(sid)
             if sid in seen:
                 continue
-            if not meta or meta.get('source') not in ('ocr', 'weflow', 'wechat_db'):
-                raise ValueError('自动回复只能选择实时微信会话，不能选择导入归档。')
+            if not meta or meta.get('source') not in ('ocr', 'weflow', 'wechat_db', *SITES):
+                raise ValueError('自动回复只能选择能实时收消息的会话，不能选择导入归档。')
             if meta.get('source') == 'ocr' and (sid != self.live_id or self.status['capture'] != 'live'):
                 raise ValueError('OCR 自动回复只能选择当前微信正在显示的会话。')
-            if meta.get('source') in ('weflow', 'wechat_db'):
+            if is_social(meta['source']):
+                kind = 'group' if meta.get('type') == 'group' else 'private'
+            elif meta.get('source') in ('weflow', 'wechat_db'):
                 talker = str(meta.get('talker') or meta.get('id') or '')
                 kind = 'group' if talker.endswith('@chatroom') else meta.get('type')
                 if kind not in ('private', 'group'):
@@ -363,14 +370,14 @@ class Controller(QObject):
             resolved.append({'session_id': sid, 'title': str(meta.get('title') or '')[:200],
                              'type': kind, 'is_group': kind == 'group', 'source': meta['source']})
             seen.add(sid)
-        if len({entry['source'] for entry in resolved}) > 1:
-            raise ValueError('自动回复一次只能使用一种实时消息来源，不能混合名单。')
+        if len({entry['source'] for entry in resolved if not is_social(entry['source'])}) > 1:
+            raise ValueError('微信这边一次只能使用一种实时消息来源，不能混合名单。')
         self._cancel_auto_work()
         self.auto_allowlist = resolved
         self.auto_policy = self._auto_policy_from(params)
         self.auto_policy['session_ids'] = [entry['session_id'] for entry in resolved]
         self.auto_paused = False
-        self.auto_detail = '配置已保存，默认关闭；启用后会向微信当前可核验的会话直接发送回复。'
+        self.auto_detail = '配置已保存，默认关闭；启用后会直接回复名单里的会话。'
         try:
             self._save_auto_state()
         except OSError:
@@ -438,25 +445,28 @@ class Controller(QObject):
         if self.auto_integrity_error:
             raise ValueError('自动回复去重或限额状态损坏；请重新保存名单并重启应用后再启用。')
         if params.get('acknowledge_send') is not True:
-            raise ValueError('请确认：自动回复会真正发送给所选微信联系人或群聊。')
+            raise ValueError('请确认：自动回复会真正发送给所选联系人或群聊。')
         if 'remember' in params:
             self.auto_resume = bool(params.get('remember'))
-        if not getattr(self.capture, 'supports_send', True):
+        wechat = next((item for item in self.auto_allowlist if not is_social(item.get('source'))), None)
+        if (wechat or not self.auto_allowlist) and not getattr(self.capture, 'supports_send', True):
             # 平台限制必须在后端兜底，不能只靠前端隐藏入口；能力由真实采集服务按平台给出。
             raise ValueError('当前平台暂不支持自动发送微信消息；可使用实时读取、分析与候选回复。')
         if not self.auto_allowlist:
             raise ValueError('请先选择允许自动回复的实时会话。')
         if not self.store.secrets['api_key']:
             raise ValueError('请先配置模型 API Key。')
-        source = self.auto_allowlist[0].get('source')
+        source = wechat.get('source') if wechat else None
         if source == 'weflow' and self.store.config['source'] != 'weflow':
             raise ValueError('请先在设置中启用已连接的 WeFlow 消息来源。')
         if source == 'wechat_db' and self.store.config['source'] != 'wechat_db':
             raise ValueError('请先在设置中启用本机微信数据库来源。')
         if source == 'ocr' and self.store.config['source'] == 'wechat_db':
             raise ValueError('旧 OCR 名单尚未迁移，请重新保存自动回复名单。')
-        if source == 'ocr' and (self.auto_allowlist[0]['session_id'] != self.live_id or self.status['capture'] != 'live'):
+        if source == 'ocr' and (wechat['session_id'] != self.live_id or self.status['capture'] != 'live'):
             raise ValueError('请让已选的 OCR 会话保持在当前可见的微信窗口。')
+        if not wechat and not self._social_usable():
+            raise ValueError(self._social_trouble() or '名单里的平台还没有连上。')
         from core.client import resolve_decision, resolve_reply
         cfg = self.store.full_config()
         if resolve_reply(cfg, resolve_decision(cfg)) is None:
@@ -468,8 +478,12 @@ class Controller(QObject):
         self.auto_detail = ('自动回复已启用；只处理启用之后的新入站文字。微信只需登录（可收在托盘），'
                             '发送时会临时唤起窗口、切到目标会话并核验后发送，随后自动收起。'
                             if source == 'wechat_db' else
-                            '自动回复已启用；只处理启用之后的新入站文字，发送前还会核验微信窗口和输入框。')
-        if self.status['capture'] not in ('live', 'searching'):
+                            '自动回复已启用；只处理启用之后的新入站文字，发送前还会核验微信窗口和输入框。' if wechat else
+                            '自动回复已启用，只回启用之后的新来信。')
+        if len(self.auto_allowlist) > bool(wechat) and self.social:
+            self.paused_by_user = False
+            self.social.start()
+        if wechat and self.status['capture'] not in ('live', 'searching'):
             self.capture.start(cfg)
             self.status.update(capture='searching', detail='正在连接微信本地数据库…' if source == 'wechat_db' else '正在定位微信窗口…')
         try:
@@ -492,7 +506,7 @@ class Controller(QObject):
             self.auto_paused = False
             if emergency:
                 self.auto_resume = False
-            self.auto_detail = '紧急停止已生效；已提交给微信的消息无法撤回。' if emergency else '自动回复已关闭。'
+            self.auto_detail = '紧急停止已生效；已经提交的消息无法撤回。' if emergency else '自动回复已关闭。'
         self._auto_log('', 'paused' if pause else 'emergency_stop' if emergency else 'stopped', self.auto_detail)
         self._save_auto_state()
         self.emit()
@@ -575,8 +589,7 @@ class Controller(QObject):
         sid = trigger['session_id']
         if (not self.auto_policy['enabled'] or self.auto_paused or self.auto_send_busy or
                 trigger['epoch'] != self.auto_epoch or
-                (trigger['event'].get('source') != 'wechat_db' and sid != self.live_id) or
-                self.status['capture'] != 'live'):
+                not self._target_live(trigger['event'].get('source'), sid)):
             self._auto_record(sid, 'skipped', '会话或自动回复状态已变化')
             return
         session = self.sessions.get(sid)
@@ -600,7 +613,8 @@ class Controller(QObject):
                 return
         prior = next((str(m.get('text') or '') for m in reversed(session['messages'][:-1])
                       if m.get('kind', 'text') == 'text' and str(m.get('text') or '').strip()), '')
-        if not prior:
+        social = is_social(trigger['event'].get('source'))
+        if not prior and not social:        # 平台上有会话和消息的编号，不用靠上一句来认人
             self._auto_record(sid, 'skipped', '缺少可核验的上一条上下文，未发送')
             return
         candidates, index = result.get('candidates') or [], result.get('best_index')
@@ -626,10 +640,14 @@ class Controller(QObject):
             return
         self.auto_send_busy = True
         self.auto_last_reply = (sid, draft)
-        self.auto_detail = '正在用数据库核验最新来信，并检查微信标题与输入框。' if trigger['event'].get('source') == 'wechat_db' else '正在对微信当前窗口与输入框做最终核验。'
+        self.auto_detail = ('正在核对最新一条，然后发出。' if social else
+                            '正在用数据库核验最新来信，并检查微信标题与输入框。' if trigger['event'].get('source') == 'wechat_db' else
+                            '正在对微信当前窗口与输入框做最终核验。')
         sender = trigger['message'].get('sender', '') if trigger['type'] == 'group' else ''
         try:
-            if trigger['event'].get('source') == 'wechat_db':
+            if social:
+                future = self.social.ask(sid, 'send', text=reply, expect=trigger['message']['id'])
+            elif trigger['event'].get('source') == 'wechat_db':
                 future = self.pool.submit(self.capture.send_db, reply, sid, trigger['message']['id'])
             else:
                 future = self.pool.submit(self.capture.send, reply, session['title'],
@@ -651,7 +669,8 @@ class Controller(QObject):
         try:
             self.autoSendFinished.emit(sid, {'epoch': epoch, 'result': future.result()}, None)
         except Exception as exc:
-            self.autoSendFinished.emit(sid, {'epoch': epoch}, self.safe_error(exc))
+            self.autoSendFinished.emit(sid, {'epoch': epoch, 'moved': isinstance(exc, Moved),
+                                             'reason': str(exc) if isinstance(exc, SocialError) else ''}, self.safe_error(exc))
 
     def _on_auto_sent(self, sid, payload, error):
         if self.closed:
@@ -660,6 +679,7 @@ class Controller(QObject):
         result = payload.get('result') if isinstance(payload, dict) else None
         status = result.get('status') if isinstance(result, dict) else None
         last, self.auto_last_reply = self.auto_last_reply, None
+        where = SITES[site_of(sid)].label if site_of(sid) else '微信'
         if last and last[0] == sid and status in ('sent', 'sent_unconfirmed'):
             try:
                 self.reply_history.mark_sent(sid, last[1], status)
@@ -667,17 +687,22 @@ class Controller(QObject):
                 pass
         if status == 'sent':
             self.auto_failures = 0
-            self._auto_record(sid, 'sent', '已在目标微信会话确认发出消息')
+            self._auto_record(sid, 'sent', f'已在目标{where}会话确认发出消息')
             self.auto_detail = '上一条回复已在目标会话确认；继续等待新消息。'
         elif status == 'sent_unconfirmed':
             # 去重已在 claim 时落盘，不会重发；只记录待人工确认，不暂停。
             self.auto_failures = 0
-            self._auto_record(sid, 'unconfirmed', '已按下发送键，但未在时限内确认送达；请抽空检查微信')
-            self.auto_detail = '上一条回复未能确认送达，继续监听；请抽空检查微信。'
+            self._auto_record(sid, 'unconfirmed', f'已按下发送键，但未在时限内确认送达；请抽空检查{where}')
+            self.auto_detail = f'上一条回复未能确认送达，继续监听；请抽空检查{where}。'
+        elif isinstance(payload, dict) and payload.get('moved'):
+            # 发之前对话已经往下走了，什么都没发，也不是故障。
+            self._auto_record(sid, 'skipped', payload['reason'])
+            self.auto_detail = payload['reason'] + '，这条没有发；继续等待新消息。'
         else:
             # 核验失败本身是安全拒发；连续 3 次才暂停，避免一次瞬时失败就停摆。
             self.auto_failures += 1
-            detail = (error.split('：', 1)[1][:160] if isinstance(error, str) and error.startswith('数据库发送核验：')
+            detail = (payload['reason'][:160] if isinstance(payload, dict) and payload.get('reason') else
+                      error.split('：', 1)[1][:160] if isinstance(error, str) and error.startswith('数据库发送核验：')
                       else '安全核验或发送失败，本条未发送')
             self._auto_record(sid, 'failed', detail)
             if self.auto_failures >= 3:
@@ -692,11 +717,11 @@ class Controller(QObject):
     def _resume_deferred_auto(self):
         deferred, self.auto_deferred = self.auto_deferred, None
         if (not deferred or not self.auto_policy['enabled'] or self.auto_paused or
-                self.auto_send_busy or self.status['capture'] != 'live'):
+                self.auto_send_busy):
             return
         sid = deferred['session_id']
         session = self.sessions.get(sid)
-        if ((deferred['source'] != 'wechat_db' and sid != self.live_id)
+        if (not self._target_live(deferred['source'], sid)
                 or not session or not session.get('messages') or
                 session['messages'][-1].get('id') != deferred['message_id']):
             return
@@ -748,18 +773,17 @@ class Controller(QObject):
 
     def _catch_up_once(self, params):
         if params.get('acknowledge_send') is not True:
-            raise ValueError('请确认：一次性历史补回可能向当前微信会话直接发送一条消息。')
+            raise ValueError('请确认：一次性历史补回可能向这个会话直接发送一条消息。')
         if self.catchup_busy or self.auto_send_busy or (self.auto_policy['enabled'] and not self.auto_paused):
             raise ValueError('已有自动回复任务在运行，请先暂停后再执行历史补回。')
         if not self.store.secrets['api_key']:
             raise ValueError('请先配置模型 API Key。')
         sid = str(params.get('session_id') or '')[:256]
         chosen = next((item for item in self.auto_allowlist if item['session_id'] == sid), None)
-        if not chosen or chosen.get('source') not in ('ocr', 'weflow', 'wechat_db'):
+        if not chosen or chosen.get('source') not in ('ocr', 'weflow', 'wechat_db', *SITES):
             raise ValueError('历史补回只允许名单内的实时会话，导入归档不能发送。')
         session = self.sessions.get(sid)
-        db_selected = chosen['source'] == 'wechat_db'
-        if (not session or (not db_selected and sid != self.live_id) or self.status['capture'] != 'live' or
+        if (not session or not self._target_live(chosen['source'], sid) or
                 session.get('source') != chosen['source'] or len(session.get('messages') or []) < 2):
             raise ValueError('请先读取目标会话至少两条可核对的上下文。')
         if session['messages'][-1].get('side') != 'other':
@@ -808,7 +832,7 @@ class Controller(QObject):
             self.catchup = {'session_id': sid, 'status': 'failed', 'reason': '历史判断或草稿生成未完成。'}
             self.catchup_busy = False
             self._auto_record(sid, 'failed', '历史判断或草稿生成失败')
-        elif (not session or (session.get('source') != 'wechat_db' and sid != self.live_id) or self.status['capture'] != 'live' or
+        elif (not session or not self._target_live(session.get('source'), sid) or
                 self.fingerprint(session) != fingerprint):
             self.catchup = {'session_id': sid, 'status': 'skipped', 'reason': '会话或最近消息已变化，旧判断未发送。'}
             self.catchup_busy = False
@@ -855,7 +879,9 @@ class Controller(QObject):
                             sender = target.get('sender', '') if typed['type'] == 'group' else ''
                             self.catchup = {'session_id': sid, 'status': 'sending',
                                             'reason': '正在核验数据库最新来信、微信标题与输入框。'}
-                            if session.get('source') == 'wechat_db':
+                            if is_social(session.get('source')):
+                                future = self.social.ask(sid, 'send', text=reply, expect=target['id'])
+                            elif session.get('source') == 'wechat_db':
                                 future = self.pool.submit(self.capture.send_db, reply, sid, target['id'])
                             else:
                                 future = self.pool.submit(self.capture.send, reply, session['title'],
@@ -887,7 +913,7 @@ class Controller(QObject):
             self._auto_record(sid, 'sent', '一次性历史补回已确认发出')
         elif status == 'sent_unconfirmed':
             self.catchup = {'session_id': sid, 'status': 'failed',
-                            'reason': '已按下发送键，但未确认发出；请检查微信，系统不会重试。'}
+                            'reason': '已按下发送键，但未确认发出；请打开会话看一眼，系统不会重试。'}
             self._auto_record(sid, 'failed', '发送结果不确定，未重试')
         else:
             self.catchup = {'session_id': sid, 'status': 'failed',
@@ -963,9 +989,9 @@ class Controller(QObject):
         result = dict(item)
         result['is_group'] = item.get('type') == 'group' or str(item.get('talker') or '').endswith('@chatroom')
         source = item.get('source')
-        result['auto_reply_eligible'] = bool(source in ('weflow', 'wechat_db') or
+        result['auto_reply_eligible'] = bool(source in ('weflow', 'wechat_db', *SITES) or
                                              (source == 'ocr' and item.get('id') == self.live_id and self.status['capture'] == 'live'))
-        result['auto_reply_type_known'] = source in ('weflow', 'wechat_db') and item.get('type') in ('private', 'group')
+        result['auto_reply_type_known'] = source in ('weflow', 'wechat_db', *SITES) and item.get('type') in ('private', 'group')
         return result
 
     @staticmethod
@@ -1020,6 +1046,16 @@ class Controller(QObject):
     def _list_sessions_task(self, config, query, cursor, limit, source, collected_snapshot=None):
         query = str(query or '').strip()[:100]
         limit = min(50, max(1, int(limit or 20)))
+        if source in SITES:
+            result = self._social_catalog_page(query, cursor, limit, source)
+            self._remember_catalog(result['items'])
+            return result
+        if source not in ('weflow', 'wechat_db', 'import', 'collected') and self._mixes_social(cursor):
+            return self._with_social(lambda inner: self._own_sessions_task(config, query, inner, limit, 'all'), query, cursor, limit)
+        return self._own_sessions_task(config, query, cursor, limit, source, collected_snapshot)
+
+    def _own_sessions_task(self, config, query, cursor, limit, source, collected_snapshot=None):
+        """微信、导入的和读过的。"""
         source = source if source in ('all', 'weflow', 'wechat_db', 'import', 'collected') else 'all'
         if source == 'all' and config.get('source') == 'wechat_db':
             source = 'wechat_db'
@@ -1096,6 +1132,8 @@ class Controller(QObject):
     def _session_page_task(self, config, sid, cursor=None, limit=50):
         if sid.startswith('import:'):
             return self.imports.messages(sid, cursor, limit)
+        if site_of(sid):
+            return self._social_page_task(sid, cursor, limit)
         with self.catalog_lock:
             source = (self.catalog_items.get(sid) or {}).get('source')
         if source == 'wechat_db' or (config.get('source') == 'wechat_db' and not sid.startswith(('ocr:', 'weflow:'))):
@@ -1134,7 +1172,7 @@ class Controller(QObject):
         sessions = []
         for sid, known in selected:
             source = known.get('source') or ''
-            if source in ('ocr', 'manual'):
+            if source in ('ocr', 'manual', *SITES):       # 平台的会话不为巡检去点开，免得对方看到已读
                 session = known
             else:
                 try:
@@ -1406,7 +1444,7 @@ class Controller(QObject):
             cached = self.sticker_bytes.get(md5)
         if cached:
             return cached
-        data, mime = fetch_sticker(info)
+        data, mime = fetch_social(info['site'], info['urls'][0]) if info.get('site') else fetch_sticker(info)
         with self.catalog_lock:
             self.sticker_bytes[md5] = (data, mime)
             self.sticker_bytes.move_to_end(md5)
@@ -1463,11 +1501,15 @@ class Controller(QObject):
                         if m.get('id') == mid and m.get('emoji_md5')), None)
         if sticker:
             info = self.sticker_sources.get(sticker)
-            if not info:
+            if not info and not site_of(sid):
                 return {'status': 'unavailable', 'reason': '这个表情没有可下载的地址。'}
             try:
+                if not info:
+                    raise RuntimeError('没有地址')
                 data, mime = self._sticker_data(sticker, info)
             except RuntimeError as exc:
+                if site_of(sid):        # 地址过期了，去那条消息上直接取
+                    return self._social_media(sid, mid, sticker)
                 return {'status': 'unavailable', 'reason': str(exc)}
             return {'status': 'ok', 'kind': 'image', 'mime_type': mime, 'data': data,
                     'source': 'wechat_sticker', 'sticker': sticker}
@@ -1477,6 +1519,8 @@ class Controller(QObject):
                 return {'status': 'unavailable', 'reason': media.get('reason', '媒体尚不可用')}
             return {'status': 'ok', 'kind': media['kind'], 'mime_type': media['mime_type'],
                     'data': media['data'], 'source': 'user_selected'}
+        if site_of(sid) and not asset_id:
+            return self._social_media(sid, mid)
         if not asset_id:
             for item in self.sessions.get(sid, {}).get('messages', []):
                 if item.get('id') == mid:
@@ -1632,8 +1676,11 @@ class Controller(QObject):
     def snapshot(self):
         current = copy.deepcopy(self.sessions.get(self.current_id))
         if current:
-            current['active'] = ((current.get('source')=='wechat_db' and self.store.config['source']=='wechat_db')
+            current['active'] = (self._target_live(current['source'], self.current_id) if is_social(current.get('source')) else
+                                 (current.get('source')=='wechat_db' and self.store.config['source']=='wechat_db')
                                  or (self.current_id == self.live_id and self.status['capture'] == 'live'))
+            if self.current_id in self.social_loading:
+                current['loading'] = True
         analysis=copy.deepcopy(self.results.get(self.current_id))
         if analysis and current:
             analysis['context_changed']=self.result_fingerprints.get(self.current_id)!=self.fingerprint(current)
@@ -1641,16 +1688,16 @@ class Controller(QObject):
                          'preview': s.get('messages', [{}])[-1].get('text', '')[:100] if s.get('messages') else '',
                          'updated': s.get('updated', 0), 'source': s.get('source', 'ocr'),
                          'type': s.get('type', 'unknown'),
-                         'auto_reply_eligible': s.get('source') in ('weflow', 'wechat_db') or
+                         'auto_reply_eligible': s.get('source') in ('weflow', 'wechat_db', *SITES) or
                                                 (s.get('source') == 'ocr' and s['id'] == self.live_id and self.status['capture'] == 'live'),
-                         'auto_reply_type_known': s.get('source') in ('weflow', 'wechat_db') and s.get('type') in ('private', 'group')}
+                         'auto_reply_type_known': s.get('source') in ('weflow', 'wechat_db', *SITES) and s.get('type') in ('private', 'group')}
                          for s in sorted(self.sessions.values(), key=lambda s: s.get('updated', 0), reverse=True)]
         return {'config': self.store.public_config(), 'status': dict(self.status), 'sessions': session_list,
                 'current_session': current, 'analysis': analysis,
                 'analysis_session': self.inflight[0] if self.inflight else None,
                 'notes': copy.deepcopy(self.store.notes), 'contacts': copy.deepcopy(self.store.contacts),
                  'catalog': copy.deepcopy(self.catalog), 'moments': copy.deepcopy(self.moments),
-                 'appearance': self._appearance(), 'auto_reply': self._auto_public(),
+                 'appearance': self._appearance(), 'auto_reply': self._auto_public(), 'social': self._social_public(),
                 'memory_count': self.memory.count(self.current_id) if self.current_id else 0,
                 'memory_auto': self.memory.auto,
                 'reply_history_count': self.reply_history.count(self.current_id) if self.current_id else 0,
@@ -1672,6 +1719,7 @@ class Controller(QObject):
 
     def _publish_state(self):
         if not self.closed:
+            self._social_look()
             self.stateChanged.emit(self.snapshot())
 
     @staticmethod
@@ -1779,6 +1827,8 @@ class Controller(QObject):
             return {'success': True}
         if method == 'bootstrap':
             return self.snapshot()
+        if method.startswith('social_'):
+            return self._social_request(method, params)
         if method == 'configure_auto_reply':
             return self._configure_auto(params)
         if method == 'start_auto_reply':
@@ -2084,8 +2134,15 @@ class Controller(QObject):
         if method == 'start_capture':
             self.paused_by_user = False
             self.allow_initial = True
-            self.capture.start(self.store.full_config())
-            self.status.update(capture='searching', detail='正在定位微信窗口…', last_error='')
+            try:
+                self.capture.start(self.store.full_config())
+                self.status.update(capture='searching', detail='正在定位微信窗口…', last_error='')
+            except RuntimeError:
+                if not self.social or not self._social_sites():
+                    raise
+                self.status.update(capture='idle', detail='', last_error='')      # 这里读不了微信，只读平台
+            if self.social:
+                self.social.start()
             self.emit()
             return {'success': True}
         if method == 'pause_capture':
@@ -2093,6 +2150,8 @@ class Controller(QObject):
                 self._stop_auto(pause=True)
             self.paused_by_user = True
             self.capture.pause()
+            if self.social:
+                self.social.pause()
             self.revision += 1
             self.timer.stop()
             self.pending = None
@@ -2108,6 +2167,8 @@ class Controller(QObject):
             return self.pool.submit(self.capture.sources, self.store.full_config())
         if method == 'select_session':
             ident = params.get('session_id')
+            if site_of(ident) and self.social:
+                return self._open_social(str(ident)[:256])
             if ident not in self.sessions:
                 future = self.pool.submit(self._session_first_page, self.store.full_config(), str(ident or '')[:256])
                 future.add_done_callback(lambda done: self._emit_session_done(str(ident or ''), 'select', done))
@@ -2132,6 +2193,8 @@ class Controller(QObject):
             if self.inflight and self.inflight[0] == ident and self.inflight_print == self.fingerprint(self.sessions[ident]):
                 return {'success': True}        # 同样的内容已经在跑
             self._yield_to_user()
+            if self._read_first(ident):         # 只有列表上那一句，先读到全文再想
+                return {'success': True}
             self.pending = ident
             self.pending_manual = True
             self._run_pending()
@@ -2169,7 +2232,8 @@ class Controller(QObject):
             ident = params.get('session_id')
             session = self.sessions.get(ident)
             native=bool(session and session.get('source')=='wechat_db' and self.store.config['source']=='wechat_db')
-            if not native and (ident != self.live_id or self.status['capture'] != 'live'):
+            social = bool(session and is_social(session.get('source')))
+            if not native and not social and (ident != self.live_id or self.status['capture'] != 'live'):
                 raise ValueError('当前微信会话与候选所属会话不一致，请切回原会话。')
             result = self.results.get(ident, {})
             candidates = result.get('candidates', [])
@@ -2180,6 +2244,8 @@ class Controller(QObject):
                 raise ValueError('这条建议已被新一轮分析替换，请重新选择要填入的内容。')
             # The user may reword a draft in place; the original still has to match, so a stale card cannot be filled.
             text = str(params.get('edited') or '').strip()[:2000] or candidates[index]['text']
+            if social:
+                return self._social_fill(ident, text)
             if native:
                 return self.pool.submit(self.capture.fill_db,text,ident,session['title'])
             return self.pool.submit(self.capture.fill, text, session['title'])
@@ -2208,6 +2274,8 @@ class Controller(QObject):
             self.media_inputs.clear()
             self.store.clear_history()
             self.capture.reset_history()
+            if self.social:
+                self.social.forget()
             self.current_id = self.live_id = None
             self.follow_live = True
             self.timer.stop()
@@ -2279,9 +2347,11 @@ class Controller(QObject):
         try:
             self.sessionLoaded.emit(sid, {'kind': kind, 'result': future.result()}, None)
         except Exception as exc:
-            self.sessionLoaded.emit(sid, None, self.safe_error(exc))
+            self.sessionLoaded.emit(sid, {'kind': kind}, self.safe_error(exc))
 
     def _on_session_loaded(self, sid, payload, error):
+        if not self.closed and payload and payload['kind'] == 'social':
+            return self._social_loaded(sid, payload.get('result') or {}, error)
         if self.closed or error or not payload:
             return
         result = payload['result']
@@ -2307,6 +2377,8 @@ class Controller(QObject):
         else:
             session = self.sessions.get(sid)
             if session:
+                if site_of(sid):
+                    result['items'] = self._keep_order(result.get('items', []), session.get('messages', []))
                 combined = {m['id']: m for m in [*result.get('items', []), *session.get('messages', [])] if m.get('id')}
                 # Pages are requested explicitly. Never silently discard an older
                 # page while the user is traversing a large archive.
@@ -2350,7 +2422,7 @@ class Controller(QObject):
             break
         else:
             return
-        if self.store.config['auto_analyze'] and sid == self.live_id and session['messages'][-1]['id'] == mid:
+        if self.store.config['auto_analyze'] and (sid == self.live_id or site_of(sid)) and session['messages'][-1]['id'] == mid:
             self.pending = sid
             self.pending_manual = True
             self.timer.start(400)
@@ -2387,7 +2459,7 @@ class Controller(QObject):
             self.status['connected'] = self.status['capture'] == 'live'
             if self.status['capture'] == 'error':
                 self.status['last_error'] = self.safe_error(data.get('detail') or '采集未完成。')
-                if self.auto_policy['enabled']:
+                if self.auto_policy['enabled'] and self._wechat_listed():
                     # 瞬时读取失败只作废在途任务，采集恢复 live 后自动继续；不再永久暂停。
                     self._cancel_auto_work()
                     self.auto_detail = '微信采集暂时中断，已取消在途回复；恢复后自动继续监听。'
@@ -2395,7 +2467,7 @@ class Controller(QObject):
                 self.status['last_error'] = ''
         elif kind == 'error':
             self.status.update(capture='error', connected=False, last_error=data.get('message', '采集失败'))
-            if self.auto_policy['enabled']:
+            if self.auto_policy['enabled'] and self._wechat_listed():
                 self._cancel_auto_work()
                 self.auto_paused = True
                 self.auto_detail = '微信消息状态发生变化，自动回复已暂停。'
@@ -2461,60 +2533,68 @@ class Controller(QObject):
                     self._sync_hub()
                     self.emit()
                     return
-                known = {m['id'] for m in session['messages']}
-                added = []
-                for message in data.get('messages', []):
-                    message = dict(message)
-                    message.setdefault('id', hashlib.sha256(json.dumps(message, sort_keys=True).encode()).hexdigest())
-                    if message['id'] in known:
-                        continue
-                    message['text'] = str(message.get('text', ''))[:16000]
-                    known.add(message['id'])
-                    added.append(message)
-                combined=session['messages']+added
-                if (session.get('context_window') or {}).get('days')==7:
-                    messages,meta=select_week(combined,time.time(),
-                        complete=session['context_window'].get('complete',False),source=session.get('source','ocr'))
-                    session.update(messages=messages,context_window=meta)
-                else:
-                    session['messages']=combined[-500:]
-                    if (session.get('context_window') or {}).get('mode') == 'latest':
-                        session['context_window'] = {**session['context_window'], 'message_count': len(session['messages'])}
-                if data.get('source') in ('weflow', 'wechat_db'):
-                    session['messages'].sort(key=lambda m: m.get('timestamp') or 0)
-                if added:
-                    self._absorb_stickers(ident, added)
-                session['updated'] = time.time()
-                # Imported archives already live in their own local index. Avoid
-                # copying them into the optional transient history JSON as well.
-                self.store.save_history([s for s in self.sessions.values() if s.get('source') != 'import'])
-                cfg = self.store.full_config()
-                if added and added[-1].get('side') == 'me':
-                    # 我自己回了：取消这个会话正在等的自动分析和自动回复。
-                    self.analysis_due.pop(ident, None)
-                    if self.auto_trigger and self.auto_trigger['session_id'] == ident:
-                        self.auto_trigger = None
-                        self._auto_log(ident, 'skipped', '你已自己回复，取消这次自动回复')
-                    if self.pending == ident and not self.pending_manual:
-                        self.pending = None
-                        self.timer.stop()
-                auto_delay = None
-                if added and added[-1].get('side') == 'other' and cfg['api_key'] and not historical:
-                    auto_delay = self._auto_observe(session, added[-1], data)
-                    if auto_delay is None and self.auto_trigger and self.auto_trigger['session_id'] == ident:
-                        self.auto_trigger = None
-                if added and added[-1].get('side') == 'other' and cfg['api_key']:
-                    if auto_delay is not None:
-                        # 自动回复占用唯一的分析槽；普通自动分析排在到期队列里，不会顶掉它。
-                        self.analysis_due.pop(ident, None)
-                        self.pending = ident
-                        self.pending_manual = False
-                        self.timer.start(max(cfg['debounce_ms'], auto_delay))
-                    elif (not historical or initial_allowed) and self._auto_analyze_allowed(ident, cfg):
-                        self._schedule_auto_analysis(ident, session, cfg)
+                self._merge_messages(ident, session, data, historical, initial_allowed)
             self.status.update(capture='live', connected=True, last_error='')
             self._sync_hub()
         self.emit()
+
+    def _merge_messages(self, ident, session, data, historical, initial_allowed=False):
+        """收下一批消息：去重、排好、存下来，再看要不要分析或自动回。微信和各平台共用。"""
+        known = {m['id'] for m in session['messages']}
+        added = []
+        for message in data.get('messages', []):
+            message = dict(message)
+            message.setdefault('id', hashlib.sha256(json.dumps(message, sort_keys=True).encode()).hexdigest())
+            if message['id'] in known:
+                continue
+            message['text'] = str(message.get('text', ''))[:16000]
+            known.add(message['id'])
+            added.append(message)
+        combined=session['messages']+added
+        if (session.get('context_window') or {}).get('days')==7:
+            messages,meta=select_week(combined,time.time(),
+                complete=session['context_window'].get('complete',False),source=session.get('source','ocr'))
+            session.update(messages=messages,context_window=meta)
+        else:
+            session['messages']=combined[-500:]
+            if (session.get('context_window') or {}).get('mode') == 'latest':
+                session['context_window'] = {**session['context_window'], 'message_count': len(session['messages'])}
+        if data.get('source') in ('weflow', 'wechat_db', *SITES):
+            session['messages'].sort(key=lambda m: m.get('timestamp') or 0)
+        if added:
+            self._absorb_stickers(ident, added)
+        session['updated'] = time.time()
+        # Imported archives already live in their own local index. Avoid
+        # copying them into the optional transient history JSON as well.
+        self.store.save_history([s for s in self.sessions.values() if s.get('source') != 'import'])
+        cfg = self.store.full_config()
+        if added and added[-1].get('side') == 'me':
+            # 我自己回了：取消这个会话正在等的自动分析和自动回复。
+            self._drop_waiting(ident, '你已自己回复，取消这次自动回复')
+        auto_delay = None
+        if added and added[-1].get('side') == 'other' and cfg['api_key'] and not historical and not data.get('preview'):
+            auto_delay = self._auto_observe(session, added[-1], data)
+            if auto_delay is None and self.auto_trigger and self.auto_trigger['session_id'] == ident:
+                self.auto_trigger = None
+        if added and added[-1].get('side') == 'other' and cfg['api_key']:
+            if auto_delay is not None:
+                # 自动回复占用唯一的分析槽；普通自动分析排在到期队列里，不会顶掉它。
+                self.analysis_due.pop(ident, None)
+                self.pending = ident
+                self.pending_manual = False
+                self.timer.start(max(cfg['debounce_ms'], auto_delay))
+            elif (not historical or initial_allowed) and self._auto_analyze_allowed(ident, cfg):
+                self._schedule_auto_analysis(ident, session, cfg)
+
+    def _drop_waiting(self, ident, why):
+        """这个会话我自己处理了：正在等的自动分析和自动回复都不要了。"""
+        self.analysis_due.pop(ident, None)
+        if self.auto_trigger and self.auto_trigger['session_id'] == ident:
+            self.auto_trigger = None
+            self._auto_log(ident, 'skipped', why)
+        if self.pending == ident and not self.pending_manual:
+            self.pending = None
+            self.timer.stop()
 
     # ---- 自动分析的时机 ----------------------------------------------------------
     def _auto_analyze_allowed(self, ident, cfg):
@@ -2855,6 +2935,8 @@ class Controller(QObject):
             if not session:
                 raise ValueError('请先打开这个会话。')
             text = self.reply_history.text(sid, str(params.get('entry_id') or ''), int(params.get('index', -1)))
+            if is_social(session.get('source')):
+                return self._social_fill(sid, text)
             if session.get('source') == 'wechat_db' and self.store.config['source'] == 'wechat_db':
                 return self.pool.submit(self.capture.fill_db, text, sid, session['title'])
             if sid != self.live_id or self.status['capture'] != 'live':
@@ -3058,6 +3140,8 @@ class Controller(QObject):
             self.speech.stop()
         self.timer.stop()
         self.due_timer.stop()
+        if self.social:
+            self.social.close()
         try:
             self.capture.stop(wait=False)
         finally:

@@ -2,6 +2,7 @@
 
 /* 演示：?demo=1 时顶替桌面端。对话、分析、记忆都是编的，截图和测试用。 */
 window.CB.demo = (() => {
+  const ago = m => new Date(Date.now() - m * 60000).toISOString();
   const copy = value => structuredClone(value), sleep = ms => new Promise(r => setTimeout(r, ms));
   let app = null, s = null, talks = new Map(), memory, history, profiles = {}, style = null, chosen = ['caikangyong'];
   const first = 'demo-session-1';
@@ -23,7 +24,7 @@ window.CB.demo = (() => {
     context_window: { mode: 'week', message_count: 87, week_count: 87, complete: true, source: 'demo' }, latency_ms: 1840, updated_at: new Date().toISOString(), warning: '' });
 
   function start(host) {
-    app = host; s = copy(app.getState()); const now = Date.now(), ago = m => new Date(now - m * 60000).toISOString(), at = now / 1000;
+    app = host; s = copy(app.getState()); const at = Date.now() / 1000;
     s.config = { ...s.config, has_api_key: true, base_url: 'https://demo.example.invalid/v1', model_name: 'deepseek-v4.1-flash', source: 'wechat_db' };
     const say = (id, side, text, m, extra = {}) => ({ id, side, sender: side === 'me' ? '我' : '林以宁', text, timestamp: ago(m), source: 'demo', ...extra });
     const messages = [say('demo-message-0', 'other', '明天提案的结构我重新看了一遍，整体方向没有问题。', 46), say('demo-message-1', 'me', '太好了。案例那部分我也补上了，晚点发你新版。', 44),
@@ -34,6 +35,9 @@ window.CB.demo = (() => {
     history = { [first]: [{ id: 'demo-h-1', at: at - 3600, reply_to: '整体方向没有问题。', candidates: ['太好了，那我把案例再补一补。', '收到，辛苦啦！'], auto: true, sent: { text: '收到，辛苦啦！', status: 'sent' } }, { id: 'demo-h-2', at: at - 90000, reply_to: '客户那边约到周三上午了。', candidates: ['好，我周二下班前把终稿给你。', '周三可以，几点？我早点到。', '收到，我把那天空出来。'], auto: false, sent: null }] };
     const rows = [['周思远', '第一场讲完了，反馈比想的好', 12], ['设计提案讨论组', '陈序：封面定第二版', 26], ['许知遥', '那家书店周末还开吗', 48], ['产品协作组', '[文件] 排期表', 95], ['陈序', '[图片]', 130], ['唐映宁', '谢谢你，帮大忙了', 210], ['周末徒步', '江岚：九点南门集合', 340], ['顾予安', '[语音] 18″', 1500], ['林悦', '好的，明天再确认一下', 1700], ['研发小队', '测试环境已经更新', 2900], ['程书', '书寄到了', 4400], ['许漫', '回头聊', 5800], ['摄影同行', '沈禾：这组光不错', 7300], ['沈禾', '[图片]', 8800], ['江岚', '路线我发群里了', 10000]];
     s.sessions = [{ id: first, title: '林以宁', count: messages.length, preview: messages.at(-1).text, updated: ago(1), source: 'wechat_db', auto_reply_eligible: true, auto_reply_type_known: true }, ...rows.map(([title, preview, m], i) => ({ id: `demo-more-${i}`, title, is_group: /组|队|同行|徒步/.test(title), preview, updated: ago(m), source: 'wechat_db', count: 3, auto_reply_eligible: i < 7, auto_reply_type_known: true }))];
+    const site = (id, source, title, preview, m, unread = 0, extra = {}) => ({ id: `${source}:${id}`, title, preview, updated: ago(m), source, unread, count: 0, auto_reply_eligible: true, auto_reply_type_known: true, ...extra });
+    s.sessions.splice(1, 0, site('demo-1', 'xhs', '山野小铺', '同款帐篷还有货吗', 6, 2), site('demo-2', 'douyin', '阿澈的厨房', '那条视频的配方能发我吗？', 9, 1), site('demo-3', 'xhs', '小满在路上', '收到啦，谢谢你', 70), site('demo-4', 'douyin', '露营搭子', '柚子：周六几点出发', 150, 0, { type: 'group', is_group: true })); s.sessions.sort((a, b) => String(b.updated).localeCompare(String(a.updated)));
+    s.social = [{ id: 'xhs', name: '小红书', state: 'live', detail: '', unread: 2 }, { id: 'douyin', name: '抖音', state: 'live', detail: '', unread: 1 }, { id: 'x', name: 'X', state: 'off', detail: '', unread: 0 }];
     s.status = { capture: 'live', analysis: 'idle', detail: '', last_error: '', source: 'wechat_db' }; s.analysis = analysis(first); s.analysis_session = null; s.analysis_due_at = 0;
     s.appearance = { theme: 'paper', font_scale: 1, background_url: '', motion: true, intro_enabled: true, background_dim: .7 }; s.model_profile = { context_tokens: 1000000, max_output_tokens: 64000, effort: 'high' }; s.capabilities = { send: true, native_capture: true, native_database: true };
     s.auto_reply = { ...s.auto_reply, recent: [{ id: 'demo-auto-1', title: '周思远', at: ago(30), status: 'simulated', reason: 'demo_only' }] };
@@ -44,6 +48,12 @@ window.CB.demo = (() => {
     s.auto_analyze_selected = Object.entries(profiles).filter(([, p]) => p.auto_analyze).map(([k]) => ({ session_id: k, title: s.sessions.find(x => x.id === k)?.title || k }));
     s.my_style = { learned: Boolean(style), enabled: style?.enabled !== false, sample_count: style?.sample_count || 0, learned_at: style?.learned_at || null, busy: false };
     s.personas = { selected: [...chosen], labels: chosen.map(id => people.find(p => p.id === id)?.name).filter(Boolean), max: 3 };
+  }
+  /* 平台上的会话：没点开过只有列表那一句，点开才有全文 */
+  function talk(x) {
+    const say = (n, side, text, m, extra) => ({ id: `${x.id}-${n}`, side, sender: side === 'me' ? '我' : x.title, text, timestamp: ago(m), source: x.source, ...extra });
+    if (x.id === 'xhs:demo-1') return [say(1, 'other', '你好，看到你那条徒步装备的笔记。', 9), say(2, 'me', '你好呀，想问哪一件？', 8), say(3, 'other', '灰绿色那顶双人帐篷。', 7), say(4, 'other', '同款帐篷还有货吗', 6)];
+    return [say(0, 'other', x.preview, 1, { timestamp: x.updated, ...(x.source === 'douyin' ? { preview: true } : {}) })];
   }
   const push = () => { counts(); app.setState(copy(s)); };
   const session = p => p.session_id || s.current_session?.id;
@@ -85,9 +95,11 @@ window.CB.demo = (() => {
     async copy_reply(p) { if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(p.text).catch(() => {}); },
     fill_reply() {}, fill_history_reply() {}, set_compact: p => ({ enabled: p.enabled }), refresh_sources: () => ({ sources: ['演示数据'] }), open_data_folder() {},
     check_updates: () => ({ status: 'latest', message: '已经是最新', version: s.version }), open_update_release() {}, import_chat_records: () => ({ cancelled: true }),
+    social_connect(p) { const x = s.social.find(i => i.id === p.id); x.state = 'login'; }, social_retry(p) { s.social.find(i => i.id === p.id).state = 'live'; }, social_forget(p) { Object.assign(s.social.find(i => i.id === p.id), { state: 'off', unread: 0 }); s.sessions = s.sessions.filter(i => i.source !== p.id); },
+    social_set(p) { s.config.social_read = Boolean(p.read); }, social_show: () => ({ success: true }), social_hide() {},
     clear_history() { s.sessions = []; s.current_session = null; s.analysis = null; },
     manual_context(p) { const id = `demo-${Date.now()}`, messages = p.text.split('\n').filter(Boolean).map((t, i) => { const me = /^我[:：]/.test(t); return { id: `${id}-${i}`, side: me ? 'me' : 'other', sender: me ? '我' : p.title, text: t.replace(/^(我|对方)[:：]\s*/, ''), source: 'manual' }; }); s.current_session = { id, title: p.title, messages, source: 'manual', active: false }; s.sessions.unshift({ id, title: p.title, preview: messages.at(-1)?.text, source: 'manual' }); s.analysis = null; talks.set(id, copy(s.current_session)); },
-    select_session(p) { const x = s.sessions.find(i => i.id === p.session_id); if (!x) throw new Error('找不到这个会话'); if (!talks.has(x.id)) talks.set(x.id, { ...x, active: false, messages: [{ id: `${x.id}-0`, side: 'other', sender: x.title, text: x.preview, timestamp: x.updated }] }); s.current_session = copy(talks.get(x.id)); s.analysis = x.id === first ? analysis(first) : null; },
+    select_session(p) { const x = s.sessions.find(i => i.id === p.session_id); if (!x) throw new Error('找不到这个会话'); if (!talks.has(x.id)) talks.set(x.id, { ...x, active: false, messages: talk(x) }); const now = talks.get(x.id); if (['xhs', 'douyin', 'x'].includes(x.source)) now.active = true; s.current_session = copy(now); s.analysis = x.id === first ? analysis(first) : null; },
   };
   async function request(method, params = {}) {
     if (method === 'bootstrap') return copy(s);

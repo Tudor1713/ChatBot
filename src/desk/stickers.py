@@ -21,7 +21,7 @@ _ALLOWED_SUFFIXES = ('.qq.com', '.qpic.cn', '.wechat.com')
 _MAX_BYTES = 4 * 1024 * 1024
 _MD5 = re.compile(r'^[0-9a-fA-F]{32}$')
 _FORMATS = {'GIF': 'image/gif', 'PNG': 'image/png', 'JPEG': 'image/jpeg', 'WEBP': 'image/webp'}
-DESCRIBE_PROMPT = ('这是微信聊天里对方发来的一个表情包。用不超过12个字说出它表达的意思或情绪，'
+DESCRIBE_PROMPT = ('这是聊天里对方发来的一个表情包。用不超过12个字说出它表达的意思或情绪，'
                    '例如“开心比耶”“无语翻白眼”“好的收到”；图上有文字时直接写出那几个字。'
                    '只输出这一句，不要解释，也不要说明图上有没有文字。')
 

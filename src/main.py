@@ -20,7 +20,7 @@ def locations():
 
 def main():
     multiprocessing.freeze_support()
-    parser = argparse.ArgumentParser(description='ChatBot 实时微信对话助手')
+    parser = argparse.ArgumentParser(description='ChatBot 实时对话助手')
     parser.add_argument('--demo', action='store_true', help='明确标记的合成数据界面预览，不读取微信，不调用模型')
     parser.add_argument('--screenshot', help='Save the rendered application UI then exit (demo only).')
     parser.add_argument('--quit-after', type=int, default=0, help='Exit after N seconds for startup smoke testing.')
@@ -138,6 +138,9 @@ def main():
     page = LocalPage(profile, view)
     page.settings().setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
     page.settings().setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, False)
+    # Reads as False by default, yet Chromium still refuses sound before the first click until it is
+    # set here; the opening would then play in silence.
+    page.settings().setAttribute(QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture, False)
     # Same paper as the first frame of the page, so opening never flashes white.
     night = controller.store.config.get('theme') == 'night' and not controller.store.config.get('intro_enabled', True)
     page.setBackgroundColor(QColor('#191510' if night else '#f2ece0'))
@@ -150,6 +153,14 @@ def main():
         channel.registerObject('shell', shell)
     page.setWebChannel(channel)
     window.setCentralWidget(view)
+
+    if not args.demo:
+        # Xiaohongshu, Douyin and X run as their own signed-in pages; nothing is loaded for a site
+        # the user never connected.
+        from desk.social.hub import SocialHub
+        controller.attach_social(SocialHub(data, window))
+        if not args.safe_start:
+            QTimer.singleShot(1500, lambda: controller.closed or controller.paused_by_user or controller.social.start())
 
     tray = QSystemTrayIcon(icon, window)
     menu = QMenu()

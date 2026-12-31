@@ -4,7 +4,7 @@
    每一块各有自己的键，键没变就不动它：正在读的那条不会闪，输入框里的字和光标也一直在。 */
 window.CB.read = app => {
   const { $, el, add, icon, button, iconButton, link, tabs, toast, fold, empty, alertBar, when, plainText } = window.CB;
-  const { rpc, sync, action, getState, available, demo } = app;
+  const { rpc, sync, action, getState, available } = app;
   const picks = new Map(), edits = new Map(), drafts = new Map(), pasts = new Map();
   let tab = 'replies', keys = {}, shown = { session: null, texts: '' };
 
@@ -12,7 +12,9 @@ window.CB.read = app => {
   const analysisOf = session => { const a = getState().analysis; return a && session && a.session_id === session.id ? a : null; };
   const busyOn = session => getState().status.analysis === 'running' && (!getState().analysis_session || getState().analysis_session === session?.id);
   const candidatesOf = analysis => Array.isArray(analysis?.candidates) ? analysis.candidates.filter(item => item?.text) : [];
-  const canFill = session => getState().capabilities?.send !== false && Boolean(session?.active) && available();
+  const canSend = session => app.sites.is(session?.source) || getState().capabilities?.send !== false;
+  const canFill = session => canSend(session) && Boolean(session?.active) && available();
+  const fillLabel = session => app.sites.join('填入', session?.source);
 
   /* 展开的是哪条：自己点过的优先；没点过就是推荐的那条；排序还没回来时先都收着 */
   function openIndex(analysis, session, items) {
@@ -28,7 +30,7 @@ window.CB.read = app => {
   async function fillIn(session, item, index) {
     const text = textOf(session, item).trim(); if (!text) return;
     await rpc('fill_reply', { session_id: session.id, index, text: item.text, ...(text === item.text ? {} : { edited: text }) });
-    toast(demo ? '演示数据，没有写进微信' : '已填入微信');
+    await app.sites.filled(session.source);
   }
   function pick(session, item) { picks.set(session.id, item.text); app.render(); requestAnimationFrame(() => requestAnimationFrame(() => $('.reply.open')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }))); }
   const analyze = session => action('analyze', { session_id: session?.id });
@@ -83,20 +85,20 @@ window.CB.read = app => {
     if (fresh) card.style.animationDelay = `${index * 45}ms`;
     const side = add(el('div', 'angle'), el('span', '', item.angle || `第 ${index + 1} 条`), best ? Object.assign(el('div', `seal-mark${shown.best !== item.text ? ' fresh' : ''}`, '荐'), { title: '推荐' }) : null);
     const text = el('p', 'text reply-text', textOf(session, item));
-    const fillable = canFill(session), why = getState().capabilities?.send === false ? '' : '微信里没打开这个会话';
+    const fillable = canFill(session), label = fillLabel(session), why = app.sites.is(session.source) ? app.sites.join('', session.source, app.sites.stateText(session.source)) : getState().capabilities?.send === false ? '' : '微信里没打开这个会话';
     if (!open) {
       card.tabIndex = 0; card.setAttribute('role', 'button'); card.title = `展开 ${index + 1}`;
       const choose = () => pick(session, item);
       card.addEventListener('click', choose); card.addEventListener('keydown', e => { if (e.target === card && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); choose(); } });
-      return add(card, side, text, add(el('div', 'quick'), iconButton('复制', 'copy', () => copy(textOf(session, item))), fillable ? iconButton('填入微信', 'fill', () => fillIn(session, item, index)) : null));
+      return add(card, side, text, add(el('div', 'quick'), iconButton('复制', 'copy', () => copy(textOf(session, item))), fillable ? iconButton(label, 'fill', () => fillIn(session, item, index)) : null));
     }
     text.contentEditable = 'plaintext-only'; text.spellcheck = false; text.setAttribute('role', 'textbox'); text.setAttribute('aria-label', '回复，可以直接改');
     const undo = iconButton('改回原文', 'refresh', () => { setEdit(session, item, item.text); text.textContent = item.text; undo.hidden = true; }, { cls: 'undo' });
     undo.hidden = textOf(session, item) === item.text;
     text.addEventListener('input', () => { setEdit(session, item, text.textContent); undo.hidden = textOf(session, item) === item.text; });
-    const send = button('填入微信', 'fill', () => fillIn(session, item, index), { cls: 'btn-primary', disabled: !fillable, title: fillable ? '填入微信 Ctrl Enter' : why });
+    const send = button(label, 'fill', () => fillIn(session, item, index), { cls: 'btn-primary', disabled: !fillable, title: fillable ? `${label} Ctrl Enter` : why });
     const body = add(el('div', 'body'), text, item.reason ? el('p', 'note', item.reason) : null, item.flag ? add(el('p', 'flag'), icon('alert', 13), el('span', '', item.flag)) : null,
-      add(el('div', 'do'), getState().capabilities?.send === false ? null : send, button('复制', 'copy', () => copy(textOf(session, item)), { cls: 'btn-ghost', title: '复制 C' }), undo));
+      add(el('div', 'do'), canSend(session) ? send : null, button('复制', 'copy', () => copy(textOf(session, item)), { cls: 'btn-ghost', title: '复制 C' }), undo));
     return add(card, side, body);
   }
   function replies(analysis, session, busy) {
@@ -135,7 +137,7 @@ window.CB.read = app => {
         const card = add(el('article', 'past'), add(el('div', 'past-top'), el('time', 'num', when(item.at)), item.reply_to ? el('q', '', item.reply_to) : null,
           item.sent ? Object.assign(el('span', 'tag ok', item.sent.status === 'sent' ? '自动发出' : '待确认')) : item.auto ? el('span', 'tag', '自动') : null));
         item.candidates.forEach((text, index) => add(card, add(el('div', 'past-line'), el('span', '', text), add(el('div', 'quick'), iconButton('复制', 'copy', () => copy(text)),
-          canFill(session) ? iconButton('填入微信', 'fill', async () => { await rpc('fill_history_reply', { session_id: session.id, entry_id: item.id, index }); toast(demo ? '演示数据，没有写进微信' : '已填入微信'); }) : null))));
+          canFill(session) ? iconButton(fillLabel(session), 'fill', async () => { await rpc('fill_history_reply', { session_id: session.id, entry_id: item.id, index }); await app.sites.filled(session.source); }) : null))));
         root.append(card);
       }
       root.append(add(el('div', 'past-foot'), button(`清空 ${items.length} 次`, 'trash', () => window.CB.ask(`清空和「${session.title || '对方'}」的 ${items.length} 次建议`, [], `清空 ${items.length} 次`, async () => { await rpc('reply_history_clear', { session_id: session.id }); pasts.delete(session.id); await sync(); app.render(true); }, { danger: true, no: '保留' }), { cls: 'btn-sm btn-ghost btn-danger-hover' })));
@@ -167,7 +169,7 @@ window.CB.read = app => {
     return add(box, chips, add(row, label, go));
   }
   function render(leaf, force) {
-    const state = getState(), session = current(), analysis = analysisOf(session), busy = busyOn(session), items = candidatesOf(analysis);
+    const state = getState(), session = current(), analysis = analysisOf(session), busy = busyOn(session) || Boolean(session?.loading && !analysis), items = candidatesOf(analysis);
     if (!leaf.firstChild) add(leaf, el('div', 'read-head'), add(el('div', 'read-scroll'), el('div', 'read-alerts'), el('div', 'read-top'), el('div', 'answers-top'), el('div', 'answers-body')), composer());
     const at = selector => $(selector, leaf);
     if (session?.id !== keys.session) { keys = { session: session?.id }; tab = 'replies'; at('.read-scroll').scrollTop = 0; at('.regen-row input').value = drafts.get(session?.id) || ''; shown = { session: session?.id, texts: '' }; }

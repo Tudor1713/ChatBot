@@ -96,6 +96,8 @@ window.CB.talk = app => {
     const meta = session.context_window;
     if (meta?.complete && meta.source === 'wechat_db') return el('div', 'history-line', meta.mode === 'latest' ? `最近 ${meta.message_count} 条` : '近 7 天');
     if (['ocr', 'manual'].includes(session.source)) return null;
+    if (session.loading) return el('div', 'history-line', '正在读');
+    if (app.sites.is(session.source) && session.messages?.every(m => m.preview)) return null;
     const data = histories.get(session.id) || { cursor: session.next_cursor ?? null, more: session.has_more !== false };
     if (!data.more) return el('div', 'history-line', '最早一条');
     return button('更早的消息', null, async () => {
@@ -118,30 +120,31 @@ window.CB.talk = app => {
     const current = snapshot.current_session, loaded = current ? histories.get(current.id) : null;
     if (!loaded?.messages?.length || ['ocr', 'manual'].includes(current.source)) return snapshot;
     const merged = new Map();
-    for (const m of [...loaded.messages, ...(current.messages || [])]) if (m.id !== undefined && m.id !== null) merged.set(m.id, m);
+    for (const m of [...loaded.messages.filter(old => !old.preview), ...(current.messages || [])]) if (m.id !== undefined && m.id !== null) merged.set(m.id, m);
     loaded.messages = [...merged.values()];
     return { ...snapshot, current_session: { ...current, messages: loaded.messages, next_cursor: loaded.cursor, has_more: loaded.more } };
   }
 
   const view = window.CB.timeline({
     available, historyControl: historyLine,
-    emptyState: () => empty(app.live() ? '在等微信的新消息' : '还没有打开会话', button('选会话', 'people', () => app.catalog.open(), { cls: 'btn-primary', disabled: !available() })),
+    emptyState: session => session?.loading ? add(el('div', 'ghost-lines'), el('div', 'skeleton'), el('div', 'skeleton'), el('div', 'skeleton')) : empty(app.live() ? '在等新消息' : '还没有打开会话', button('选会话', 'people', () => app.catalog.open(), { cls: 'btn-primary', disabled: !available() })),
     // 隔了十分钟以上才写一次时刻
     dayLine: (message, before) => { const at = dateOf(message.timestamp), last = before && dateOf(before.timestamp); return at && (!last || at - last > 600000) ? when(message.timestamp) : ''; },
-    messageNode: (message, session, { first }) => {
+    messageNode: (message, session, { first, last }) => {
       const mine = message.side === 'me', node = el('article', `message ${mine ? 'me' : 'other'}${first ? ' first' : ''}`);
       node.dataset.messageId = message.id; node.title = when(message.timestamp);
       const name = message.sender_name || message.sender || '';
-      return add(node, first && !mine && name && name !== session.title ? el('span', 'sender', name) : null, content(message, session));
+      return add(node, first && !mine && name && name !== session.title ? el('span', 'sender', name) : null, content(message, session),
+        last && app.sites.is(session.source) ? link('读全文', 'eye', () => rpc('select_session', { session_id: session.id }), { cls: 'read-all', disabled: !available() || Boolean(session.loading) }) : null);   // 会话列表上只有这一句
     },
   });
 
   function switcher(current) {
     const state = getState(), meta = (state.analysis?.session_id === current?.id ? state.analysis?.context_window : null) || current?.context_window;
     const count = meta?.message_count ?? current?.messages?.length ?? 0;
-    const b = add(el('button', 'session-switch'), el('span', 'avatar', current?.title?.slice(0, 1) || '·'),
+    const b = add(el('button', 'session-switch'), add(el('span', 'avatar', current?.title?.slice(0, 1) || '·'), app.sites.mark(current?.source)),
       add(el('span', 'who'), add(el('span', 'who-name'), el('span', '', current?.title || '选会话'), icon('down', 13)),
-        current ? el('span', 'who-sub', `${meta && meta.mode !== 'latest' ? '近 7 天 · ' : ''}${count} 条`) : null));
+        current ? el('span', 'who-sub', `${app.sites.is(current.source) ? `${app.sites.nameOf(current.source)} · ` : ''}${meta && meta.mode !== 'latest' ? '近 7 天 · ' : ''}${count} 条`) : null));
     b.type = 'button'; b.title = '换会话 Ctrl K'; b.disabled = !available(); b.addEventListener('click', () => app.catalog.open()); return b;
   }
   function goal(current) {
@@ -156,7 +159,7 @@ window.CB.talk = app => {
     if (!leaf.firstChild) add(leaf, el('header', 'talk-head'), Object.assign(el('div', 'timeline')));
     const head = $('.talk-head', leaf), list = $('.timeline', leaf), state = getState();
     list.setAttribute('role', 'log'); list.setAttribute('aria-label', '聊天记录');
-    const key = JSON.stringify([current?.id, current?.title, current?.source, current?.active, current?.messages?.length, state.analysis?.context_window, current?.context_window, state.memory_count, state.session_profile, state.auto_reply, available()]);
+    const key = JSON.stringify([current?.id, current?.title, current?.source, current?.active, current?.loading, current?.messages?.length, state.analysis?.context_window, current?.context_window, state.memory_count, state.session_profile, state.auto_reply, available()]);
     if (force || key !== headKey) { headKey = key; head.hidden = !current; head.replaceChildren(switcher(current), add(el('div', 'talk-tools'), goal(current), app.auto.switcher(current))); }
     leaf.closest('.book')?.classList.toggle('blank', !current);
     view.update(list, current, force);

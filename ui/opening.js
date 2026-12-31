@@ -2,12 +2,12 @@
 
 /* 开场播放器。影片最后停在纸上的标志，这里在同一位置放一份真的标志接过来，
    缩成「标志 + ChatBot」，再落进标题栏。放不放写在网址里（?intro=0），不用等桌面端连上。
-   点一下、Esc、回车、空格都能跳过；影片打不开、卡住，或者系统要求少动画，就只走标志那一段。 */
+   点一下、Esc、回车、空格都能跳过；影片打不开、卡住，或者系统要求少动画，就只走标志那一段，也不出声。 */
 window.CB = window.CB || {};
 window.CB.opening = (() => {
   const LEAVE_AT = 7.5, SIDE = .7222, NIGHTFALL = 240, READY_CAP = 12000, STUCK = 2200;   // LEAVE_AT：标志已经画完、画面不再动的时刻
   const root = document.documentElement, query = new URLSearchParams(location.search), home = document.currentScript?.parentNode, first = document.querySelector('#opening');
-  const stats = { state: 'idle', frames: 0, dropped: 0, started: 0, left: 0, done: 0, reason: '' };
+  const stats = { state: 'idle', frames: 0, dropped: 0, drift: 0, pulls: 0, started: 0, left: 0, done: 0, reason: '' };
   let layer = null, video, dusk, lockup, word, leaving = false, appReady = false, onReady = null, timers = [];
   const wait = ms => new Promise(r => timers.push(setTimeout(r, ms))), quiet = () => query.get('motion') === '0' || matchMedia('(prefers-reduced-motion: reduce)').matches || root.dataset.motion === 'reduced';
   const fade = (node, to, ms, easing = 'ease') => node.animate([{ opacity: getComputedStyle(node).opacity }, { opacity: to }], { duration: ms, easing, fill: 'forwards' }).finished.catch(() => {});
@@ -19,6 +19,26 @@ window.CB.opening = (() => {
     const mark = make('img'); mark.src = 'mark.svg'; mark.alt = ''; lockup.append(mark, word);
     video.muted = true; video.playsInline = true; video.preload = 'auto'; video.disablePictureInPicture = true; layer.append(dusk, video, lockup); return layer;
   }
+  /* 声音（opening.ogg）跟着影片走：影片是主时钟，差得多了才把声音拉回来，标志落位以后余音自己放完。
+     声卡第一次打开要三百多毫秒，所以影片还在载入时就用听不见的音量先放着
+     （音量是 0 时 Chromium 不开声卡，等于没预热），等它真走起来，影片一动再归零对齐。
+     放不出来就当没有这回事，不影响开场。LEAD_IN 补的是跳转本身的延迟。 */
+  const LEAD_IN = .05, DRIFT = .09, WARM_CAP = 700;
+  let tune = null, pulled = 0;
+  function drop(t) { if (tune === t) tune = null; t.pause(); t.removeAttribute('src'); t.load(); }
+  function warm() { hush(); const t = tune = new Audio('opening.ogg'); t.volume = .0005; t.addEventListener('ended', () => drop(t)); t.play().catch(() => { if (tune === t) drop(t); }); }
+  const warmed = () => new Promise(done => { const from = performance.now(), look = () => { if (!tune || tune.currentTime > .1 || performance.now() - from > WARM_CAP) done(); else setTimeout(look, 8); }; look(); });
+  function sing() { if (!tune) return; pulled = performance.now(); tune.currentTime = video.currentTime + LEAD_IN; tune.volume = 1; }
+  function follow() {
+    if (!tune || tune.paused || tune.seeking || video.seeking || performance.now() - pulled < 400) return;
+    const gap = tune.currentTime - video.currentTime; stats.drift = Math.round(gap * 1000);
+    if (Math.abs(gap) > DRIFT) { pulled = performance.now(); stats.pulls++; tune.currentTime = video.currentTime + LEAD_IN; }
+  }
+  function hush(ms = 220) {
+    const t = tune; if (!t) return; tune = null;
+    const from = t.volume, at = performance.now(), id = setInterval(() => { const k = Math.min(1, (performance.now() - at) / ms); t.volume = from * (1 - k) ** 2; if (k === 1) { clearInterval(id); drop(t); } }, 16);
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) hush(); });   // 收进托盘、最小化以后别在后台响
   // 一组「标志中心在哪、放大几倍」→ transform
   const place = (x, y, k) => `translate(${x - 11 * k}px, ${y - lockup.offsetHeight / 2 * k}px) scale(${k})`;
   const filmMark = () => { const h = Math.max(innerHeight, innerWidth * 9 / 16) + 2; return place(innerWidth / 2, innerHeight / 2, h * SIDE / 22); };
@@ -29,22 +49,23 @@ window.CB.opening = (() => {
     root.classList.add('in-opening'); stats.state = 'film'; stats.started = performance.now(); leaving = false;
     addEventListener('keydown', onKey, true); layer.addEventListener('pointerdown', skip);
     if (quiet() || innerWidth < 700) { leave('mark'); return; }
-    video.src = 'opening.webm'; fade(dusk, 1, NIGHTFALL);
+    video.src = 'opening.webm'; warm(); fade(dusk, 1, NIGHTFALL);
     video.addEventListener('error', () => leave('error'), { once: true });
     video.addEventListener('ended', () => leave('end'), { once: true });
     const nightfall = wait(NIGHTFALL - 40);
-    try { await new Promise((ok, no) => { if (video.readyState >= 3) ok(); video.addEventListener('canplay', ok, { once: true }); video.addEventListener('error', no, { once: true }); timers.push(setTimeout(no, 4000)); }); await nightfall; if (leaving) return; fade(video, 1, 60); await video.play(); }
+    try { await new Promise((ok, no) => { if (video.readyState >= 3) ok(); video.addEventListener('canplay', ok, { once: true }); video.addEventListener('error', no, { once: true }); timers.push(setTimeout(no, 4000)); }); await Promise.all([nightfall, warmed()]); if (leaving) return; fade(video, 1, 60); await video.play(); sing(); }
     catch { if (!leaving) leave('error'); return; }
     let last = -1, still = 0;
     const watch = () => { if (leaving) return; if (document.hidden) { timers.push(setTimeout(watch, 250)); return; } still = video.currentTime > last ? 0 : still + 250; last = video.currentTime; if (still >= STUCK) leave('stuck'); else timers.push(setTimeout(watch, 250)); };
     watch();
-    const tick = () => { if (leaving) return; stats.frames++; if (video.currentTime >= LEAVE_AT) leave('film'); else video.requestVideoFrameCallback ? video.requestVideoFrameCallback(tick) : requestAnimationFrame(tick); };
+    const tick = () => { if (leaving) return; stats.frames++; follow(); if (video.currentTime >= LEAVE_AT) leave('film'); else video.requestVideoFrameCallback ? video.requestVideoFrameCallback(tick) : requestAnimationFrame(tick); };
     tick();
   }
   /* 接过标志 → 缩成一组 → 等界面备好 → 落进标题栏、揭开纸 */
   async function leave(reason) {
     if (leaving) return; leaving = true; stats.reason = reason; stats.state = 'leave'; stats.left = performance.now(); stats.dropped = video.getVideoPlaybackQuality?.().droppedVideoFrames || 0;
     const mine = layer, film = reason === 'film' || reason === 'end', brisk = reason === 'skip';
+    if (!film) hush();
     await document.fonts.load('600 16px "Noto Serif SC"', 'ChatBot').catch(() => {});
     if (film) {
       lockup.style.transform = filmMark(); await fade(lockup, 1, 90);
@@ -85,7 +106,7 @@ window.CB.opening = (() => {
   function onKey(event) { event.stopPropagation(); if (['Escape', 'Enter', ' '].includes(event.key)) { event.preventDefault(); skip(); } }
 
   const api = {
-    stats, get playing() { return Boolean(layer); }, get video() { return video; },
+    stats, get playing() { return Boolean(layer); }, get video() { return video; }, get tune() { return tune; },
     ready() { appReady = true; onReady?.(); },
     play() { if (layer) return; document.body.prepend(build()); start(); },
   };

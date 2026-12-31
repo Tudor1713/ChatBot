@@ -1,0 +1,33 @@
+<!doctype html><meta charset="utf-8"><title>Chat / X</title>
+<style>body{margin:0;font:14px sans-serif;display:flex;height:100vh}[data-testid=dm-inbox-panel]{width:320px;overflow:auto}[data-testid^=dm-conversation-item]{padding:12px;border-bottom:1px solid #eee}[data-testid=dm-conversation-panel]{flex:1;display:flex;flex-direction:column}[data-testid=dm-message-list]{flex:1;overflow:auto}.row{display:flex;padding:8px}.justify-end{justify-content:flex-end}.justify-start{justify-content:flex-start}svg{width:8px;height:8px}</style>
+<div id="root"></div>
+<script src="/mock.js"></script>
+<script>
+document.cookie = 'twid=u%3D500; path=/'; const root = document.getElementById('root'); root.style.cssText = 'display:flex;flex:1';
+const make = (tag, id, text, cls) => { const n = document.createElement(tag); if (id) n.dataset.testid = id; if (text != null) n.textContent = text; if (cls) n.className = cls; return n; };
+mock.add('300:500', 'Mia Chen', [['me', 'The draft looks good', 1500], ['other', 'Great, can we ship on Friday?', 4]]);
+mock.add('400:500', '李想', [['other', '那篇长文我看完了', 3000], ['me', '你觉得呢', 2990]]);
+mock.add('g99', 'Design crew', [['other', 'New logo is up', 90]], { group: true });
+const ampm = at => new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }), ago = at => { const m = Math.floor((Date.now() - at) / 60000); return m < 1 ? 'now' : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`; };
+let area;
+function draw() {
+  if (localStorage.locked === '1') { root.innerHTML = '<input pattern="[0-9]*" maxlength="1"><input pattern="[0-9]*" maxlength="1">'; return; }
+  const inbox = make('div', 'dm-inbox-panel');
+  for (const t of mock.talks.values()) {
+    const last = t.messages.at(-1), n = make('div', 'dm-conversation-item-' + t.id), a = make('a'); a.href = '/i/chat/' + t.id.replace(':', '-'); a.addEventListener('click', e => { e.preventDefault(); history.pushState({}, '', a.href); mock.select(t.id); });
+    a.append(make('span', '', t.title), make('span', '', ago(last.at))); if (last.side === 'me') a.append(make('span', '', 'You:')); a.append(make('span', '', last.text)); n.append(a);
+    if (t.unread) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.dataset.icon = 'icon-circle-fill'; s.setAttribute('class', 'text-primary'); n.append(s); } inbox.append(n);
+  }
+  const keep = area?.value || ''; root.replaceChildren(inbox); const t = mock.talks.get(mock.open); if (!t) { area = null; return; }
+  const panel = make('div', 'dm-conversation-panel'), head = make('div', 'dm-conversation-header', t.title), log = make('div', 'dm-message-list'); let day = '';
+  for (const m of t.messages) {
+    const label = new Date(m.at).toDateString() === new Date().toDateString() ? 'Today' : 'Yesterday'; if (label !== day) { day = label; log.append(make('div', '', label)); }
+    const row = make('div', 'message-' + m.id, null, `row ${m.side === 'me' ? 'justify-end' : 'justify-start'}`), bubble = make('div');
+    if (m.image) { const img = make('img'); img.src = m.image; bubble.append(img); } else bubble.append(make('span', 'message-text-' + m.id, m.text));
+    bubble.append(make('span', '', ampm(m.at))); if (m.failed) bubble.append(make('span', '', 'Failed, Try Again')); row.append(bubble); if (!m.sending) log.append(row);
+  }
+  const form = make('div', 'dm-composer-form'); area = make('textarea', 'dm-composer-textarea'); area.value = keep; const button = make('button', 'dm-composer-send-button', 'Send'); button.disabled = !area.value; area.addEventListener('input', () => button.disabled = !area.value.trim());
+  button.onclick = () => { const text = area.value.trim(); if (text && mock.send(text) && !window.__stuck) { area.value = ''; button.disabled = true; } }; form.append(area, button); panel.append(head, log, form); root.append(panel);
+}
+mock.on(draw); draw(); { const tail = location.pathname.split('/i/chat/')[1]; if (tail) mock.select(tail.replace('-', ':')); }
+</script>

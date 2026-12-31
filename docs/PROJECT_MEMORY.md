@@ -1,8 +1,8 @@
 # ChatBot 工程检查点
 
-2026-12-24，2.8.0。本文件只记录工程事实，不保存私人路径、会话内容或凭证。
+2026-12-31，2.9.0。README 的工作台配图来自 --demo，已人工核对并登记哈希。本文件只记录工程事实，不保存私人路径、会话内容或凭证。
 
-- Windows 桌面应用：Python/PySide6 + 本地 QtWebEngine/QtWebChannel；当前界面为单工作台（左页聊天、右页解读与回复）和模型/自动回复/记忆/人物/外观五个设置页。
+- Windows 桌面应用：Python/PySide6 + 本地 QtWebEngine/QtWebChannel；当前界面为单工作台（左页聊天、右页解读与回复）和模型/平台/自动回复/记忆/人物/外观六个设置页。
 - 产品名称与构建统一为 ChatBot，规格为 `ChatBot.spec`，源码入口 `启动ChatBot.cmd`，程序 `ChatBot.exe`；版权与归属为本项目 ChatBot。
 - 用户数据在安装目录 `data/`；更新二进制不得覆盖数据。旧文档与生成物已归档到任务工作区。
 - `desk/instance.py` 使用按数据目录隔离的文件锁和本机 socket，重复启动激活已有窗口。
@@ -19,6 +19,12 @@
 - 2.8.0 起草：`engine.analyze` 让起草、判断、排序、翻话题并行，`on_partial` 哪步先好先交；`tasks.ModelTasks.listen` 转给 `controller._on_partial`。`focus.py` 裁出正在聊的一段，`recall.py` 单独翻一周找话题和记忆（第一次、攒够 12 条或隔 6 小时才翻）。换一批带 `redo={ask,last}`，对话没变时沿用上次判断。
 - `fill_reply` 可带 `edited`（用户在卡片里改过的字，最多 2000 字）；原建议仍须与当前一致，否则拒绝。
 - 2.8.0 开场：`ui/opening.webm`（AV1 10 bit；QtWebEngine 没有 H.264，VP9 是软解）。`main.py` 按设置在网址带 `intro=0` / `motion=0`，影片不等桥接就能放；`opening.js` 的 `LEAVE_AT` 是标志画完的时刻。影片工程和重做步骤在本机 `work/opening-film/README.md`；换片后跑它的 `apply.py`，会同时登记 `REVIEWED_ASSETS`。
+- 2.8.1 开场声音：`ui/opening.ogg`（Opus，10.4 秒，−24 LUFS），`opening.js` 里影片是主时钟，差过 90 毫秒才拉回；影片载入时先以 0.0005 的音量播放，等声卡走起来再开始；写成 0 时 Chromium 不打开声卡，第一次出声会停约 0.3 秒，静音测试和声卡还热着时都看不出来。`main.py` 必须显式把 `PlaybackRequiresUserGesture` 设为 False：默认读出来就是 False，但不写这一句 Chromium 仍会拒绝首次点击前的声音，而且只表现为没声。换声音后要更新 `REVIEWED_ASSETS` 的 SHA-256。
+- 2.9.0 平台：小红书、抖音、X 走「内嵌官方网页 + 读 DOM + 在页面里写」，代码在 `src/desk/social/`，会话编号是 `站:站内 id`。不逆向接口：签名常变，且 X 的私信端到端加密，只有网页自己解得开。没连过的站不建浏览器环境。
+- 2.9.0 读取：默认只看会话列表那一句，合成 `preview:` 开头的临时消息（`preview: True`，不触发自动回复，因为没有真编号）；读到全文后整批换掉。只有用户正看着（窗口在前）、在自动回复名单里或开了 `social_read` 才点开会话，否则 25 秒后退回收件箱，免得替用户标已读。
+- 2.9.0 发送：`hub.ask(sid,'send',text,expect)` 要求对方最新一条仍是 `expect`，否则抛 `Moved`，记为跳过不算失败；点下后看不到结果只记待确认，不重发；输入框里有用户自己写的字时不覆盖。登录、验证码、X 聊天密码一律停下交给用户。
+- 2.9.0 界面坑：平台网页是盖在界面上的原生控件，任何网页弹层都会被它挡住，所以打开设置、会话目录前先 `sites.close()`；窗口窄时整体缩小页面，否则站点会换成手机版。改页面读取规则后先跑 `scripts/smoke_social.py`，改界面跑 `scripts/smoke_social_ui.py`。
+- 2.9.0 状态：仿真站收发与界面全程 verified；三站真实页面的未登录识别 verified；登录后的真实页面 partial（没有用真账号走过，站点改版时先看 `page/<站>.js` 的选择器）；真实联系人填入与发送、macOS 真机未验证。2026-12-31 发布检查：单测 563 项（跳过 2 项），仿真 92 项、平台界面 23 项、工作台 14 项通过。
 - 2.8.0 验证：534 项单元测试、14 项合成界面检查通过；本机假接口跑通分析、改字填入、换一批和出错重试；开场在 Qt 里实播 452 帧掉 2 帧，11 种情形通过。未对真实联系人填入或发送。发行包扫描按文件名拒绝含 token/secret/credential 的文件（样式变量因此叫 `theme.css`），推送前先在本机跑一次 `scripts/package_portable.py`。GitHub v2.8.0 已于 2026-12-24 正式发布（Windows、macOS、release 三项任务通过，两个 ZIP 与各自校验文件一致；实连更新检查 2.7.1→available、2.8.0→current）；2.7.2 用量账本随本次公开（单独提交）。`post_json` 的重试时限改为不超过上限，修掉浮点舍入造成的偶发测试失败。
 - 2.7.1 验证：511 项单元测试（2 项平台跳过，含 13 项 `tests/test_draft_forward.py`）、打包后离线自检 14 项通过；用合成对话经本机低价网关对比新旧提示词各两次（旧版重提早先话题、照抄刚说的话；新版五条留在当前话题）。本机安装版已换成 2.7.1，数据文件哈希未变；GitHub v2.7.1 已正式发布（Windows、macOS、release 三项任务通过，Windows ZIP 与 SHA256SUMS 一致；实连更新检查 2.7.0→available、2.7.1→current）。2.7.0 人物卡片此前未推送，随本次一并公开（单独提交）。未用真实聊天验证，未对真实联系人发送。
 - 2.7.0 验证：498 项单元测试（2 项平台跳过，含 12 项 `tests/test_personas.py`）通过；--demo 合成截图检查工作台 chip、人物页与选择弹窗。未用付费模型验证生成质量，未对真实联系人发送。

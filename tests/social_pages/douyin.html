@@ -1,0 +1,40 @@
+<!doctype html><meta charset="utf-8"><title>抖音</title>
+<style>body{margin:0;font:14px sans-serif;display:flex;height:100vh}.conversationConversationListwrapper{width:300px;overflow:auto}.conversationConversationItemwrapper{padding:12px;border-bottom:1px solid #eee}.pane{flex:1;display:flex;flex-direction:column}.messageMessageListlist{flex:1;overflow:auto;display:flex;flex-direction:column-reverse}.messageMessageBoxmessageBox{padding:10px}.messageEditorinputArea{min-height:40px;border:1px solid #ccc}svg{width:30px;height:30px;opacity:.4}.messageMsgInputpublishRedBtn{opacity:1}</style>
+<div id="root"></div>
+<script src="/mock.js"></script>
+<script>
+const logged = !location.search.includes('guest'), root = document.getElementById('root'); root.style.cssText = 'display:flex;flex:1';
+const make = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+const react = (node, props) => { node.__reactFiber$mock1 = { memoizedProps: {}, return: { memoizedProps: props, return: null } }; return node; };
+mock.add('0:1:77:88', '阿满', [['me', '昨天那条拍得真好', 1500], ['other', '哈哈谢谢', 1490]]);
+mock.add('0:1:77:99', '小周', [['other', '一起直播吗', 5]]);
+mock.add('7300000000000000001', '摄影搭子', [['other', '周六外拍', 60, { name: '老陈' }]], { group: true });
+let lag = null, editor;
+function draw() {
+  if (!logged) { root.innerHTML = '<div id="login-panel-new" style="width:400px;height:400px">扫码登录</div>'; return; }
+  const list = make('div', 'conversationConversationListwrapper');
+  for (const t of mock.talks.values()) {
+    const last = t.messages.at(-1), w = make('div', 'conversationConversationItemwrapper' + (mock.open === t.id ? ' conversationConversationItemcurConversation' : '')); w.dataset.e2e = 'conversation-item';
+    w.append(make('span', t.group ? 'commonConversationIconwrap' : 'commonIMAvatarwrap')); const line = make('div'); line.append(make('div', 'conversationConversationItemtitle', t.title), make('span', 'x9f', Date.now() - last.at < 60000 ? '刚刚' : Date.now() - last.at < 3.6e6 ? `${Math.floor((Date.now() - last.at) / 60000)}分钟前` : '昨天'));
+    w.append(line, make('div', 'k2q', (last.name ? `${last.name}: ` : '') + last.text)); if (t.unread) w.append(make('span', 'ConversationItemUnReadCountdigitsNumberPop', t.unread));
+    react(w, { conversation: { id: t.id, name: t.title } }); w.addEventListener('mousedown', () => w.dataset.down = 1);
+    w.addEventListener('click', () => { if (!w.dataset.down) return; lag = mock.open; mock.select(t.id); setTimeout(() => { lag = null; draw(); }, 500); }); list.append(w);
+  }
+  const keep = editor?.textContent || ''; root.replaceChildren(list); const t = mock.talks.get(mock.open); if (!t) { editor = null; return; }
+  const from = mock.talks.get(lag) || t, pane = make('div', 'pane'), log = make('div', 'messageMessageListlist');   /* 切换时右边会慢半拍 */
+  for (const m of [...from.messages].reverse()) {
+    const row = make('div', 'messageMessageBoxselectableRow'), box = make('div', 'messageMessageBoxmessageBox'), inner = make('div', m.side === 'me' ? 'messageMessageBoxisFromMe' : ''), content = make('div'); box.dataset.messageServerId = m.sending ? '0' : m.id; content.dataset.e2e = 'msg-item-content';
+    if (m.name) inner.append(make('div', 'MessageBoxMessageTitletitleWrapper', m.name));
+    if (m.sticker) { const b = make('div', 'MessageItemEmojiemojiBox'), img = make('img', 'MessageItemEmojiimage'); img.src = m.sticker; b.append(img); content.append(b); }
+    else if (m.share) { const c = make('div', 'MessageItemShareAwemecontainer'); c.append(make('span', 'MessageItemShareAwemeauthorName', m.share)); content.append(c); }
+    else { const p = make('span', 'TextMessageTextpureText'); if (m.html) p.innerHTML = m.html; else p.textContent = m.text; content.append(p); }
+    if (m.failed) box.append(make('i', 'ContentSideSendStatusretry')); react(content, { message: { serverId: m.id, conversationId: from.id, createdAt: new Date(m.at), parsedContent: { title: m.share ? '夜景怎么拍' : '' } } }); inner.append(content); box.append(inner); row.append(box); log.append(row);
+  }
+  const input = make('div'); input.dataset.e2e = 'msg-input'; editor = make('div', 'messageEditorinputArea'); editor.contentEditable = 'true'; editor.dataset.slateEditor = 'true'; editor.textContent = keep || '\u200b';
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('class', 'messageMsgInputpublishBtn e2e-send-msg-btn');
+  const red = () => svg.classList.toggle('messageMsgInputpublishRedBtn', Boolean(editor.textContent.replace(/\u200b/g, '').trim())); editor.addEventListener('input', red); red();
+  svg.addEventListener('click', () => { const text = editor.textContent.replace(/\u200b/g, '').trim(); if (text && mock.send(text) && !window.__stuck) { editor.textContent = '\u200b'; red(); } });
+  input.append(editor, svg); pane.append(log, input); root.append(pane);
+}
+mock.on(draw); draw();
+</script>

@@ -6,10 +6,14 @@ Windows 使用固定 `.venv`，执行 Python 工具时使用 `python -m ...`，�
 .\.venv\Scripts\python.exe -m unittest discover -s tests
 .\.venv\Scripts\python.exe scripts/check_secrets.py --tree .
 .\.venv\Scripts\python.exe scripts/smoke_chatbot.py --output work/chatbot-ui
+.\.venv\Scripts\python.exe scripts/smoke_social.py
+.\.venv\Scripts\python.exe scripts/smoke_social_ui.py
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -OutputDirectory outputs/build-2.6.1
 ```
 
 构建输出：`outputs/build-2.6.1/ChatBot/ChatBot.exe`。安装更新时替换程序和 `_internal`，保留安装目录的 `data/`。源码启动入口为 `启动ChatBot.cmd`。
+
+`smoke_social.py` 用 `tests/social_pages/` 的仿真页检查三个平台的读、写、发，可带 `xhs`、`douyin`、`x` 分开跑；`smoke_social_ui.py` 连界面一起走一遍。两者都不连外网。
 
 离线运行诊断：
 

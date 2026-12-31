@@ -69,7 +69,7 @@ html[data-theme="night"] .mark { filter: invert(.88) hue-rotate(180deg) saturate
 .window-controls button:hover { color: var(--ink); background: var(--rule-3); }
 .window-controls .window-close:hover { color: #fff; background: #c4412f; }
 .banner { grid-row: 2; margin: 0 20px 10px; }
-#main { grid-row: 3; min-height: 0; padding: 2px 20px 20px; outline: none; }
+#main { grid-row: 3; grid-column: 1; min-height: 0; padding: 2px 20px 20px; outline: none; }
 
 /* ---------- 摊开的一张纸：左页对话，右页回复 ---------- */
 .book { position: relative; height: 100%; max-width: 1440px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.06fr); background: linear-gradient(178deg, var(--sheet), var(--sheet-2)); border: 1px solid var(--rule); border-radius: var(--r-l); box-shadow: var(--edge), var(--shadow-2); }
@@ -90,6 +90,8 @@ html[data-theme="night"] .leaf-read::before { background: linear-gradient(90deg,
 .who-sub { font-size: var(--fs-1); font-variant-numeric: tabular-nums; color: var(--ink-4); }
 .avatar { flex: none; display: grid; place-items: center; width: calc(38px * var(--k)); height: calc(38px * var(--k)); border-radius: 50%; background: var(--sunken); box-shadow: inset 0 0 0 1px var(--rule); color: var(--ink-2); font-family: var(--serif); font-size: var(--fs-5); font-weight: 600; }
 .avatar.small { width: calc(30px * var(--k)); height: calc(30px * var(--k)); font-size: var(--fs-3); }
+.avatar:has(.from) { position: relative; }
+.avatar .from { position: absolute; right: -4px; bottom: -4px; display: grid; place-items: center; width: calc(18px * var(--k)); height: calc(18px * var(--k)); border-radius: 50%; background: var(--ink-2); box-shadow: 0 0 0 2px var(--sheet); color: var(--sheet); font-family: var(--sans); font-size: var(--fs-1); font-style: normal; font-weight: 500; line-height: 1; }
 .talk-tools { margin-left: auto; display: flex; align-items: center; gap: 4px; flex: none; }
 .link { display: inline-flex; align-items: center; gap: 6px; height: var(--h-sm); padding: 0 9px; border: 0; border-radius: var(--r-s); background: transparent; color: var(--ink-3); font-size: var(--fs-2); white-space: nowrap; cursor: pointer; transition: color var(--dur-2), background var(--dur-2); }
 .link:hover { color: var(--ink); background: var(--rule-3); }
@@ -272,11 +274,24 @@ dialog.dlg:focus { outline: none; }
 .catalog-title { display: flex; align-items: center; gap: 8px; font-size: var(--fs-4); font-weight: 500; line-height: 1.4; }
 .catalog-title > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .catalog-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-2); color: var(--ink-4); }
+.catalog-title .unread { flex: none; min-width: calc(18px * var(--k)); padding: 0 5px; border-radius: var(--r-pill); background: var(--ink-3); color: var(--sheet); font-size: var(--fs-1); line-height: calc(18px * var(--k)); text-align: center; }
 .catalog-row time { align-self: start; padding-top: 12px; font-family: var(--mono); font-size: var(--fs-1); color: var(--ink-4); }
 .tick { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--rule-2); color: transparent; transition: background var(--dur-2), color var(--dur-2); }
 .selected > .tick { background: var(--seal); box-shadow: none; color: var(--on-seal); }
 .catalog-foot { display: flex; align-items: center; gap: 4px; padding: 10px 14px; border-top: 1px solid var(--rule); }
 .catalog-foot .count { margin-left: auto; padding-right: 8px; font-family: var(--mono); font-size: var(--fs-1); color: var(--ink-4); }
+
+/* ---------- 平台的网页 ---------- */
+.site-page { grid-row: 3; grid-column: 1; min-height: 0; display: flex; flex-direction: column; background: var(--sheet); border-top: 1px solid var(--rule); }
+.site-page[hidden] { display: none; }
+.has-site #main { visibility: hidden; }
+.site-head { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 12px; border-bottom: 1px solid var(--rule); }
+.site-head h3 { margin-right: 4px; font-size: var(--fs-5); }
+.site-head .grow { flex: 1; }
+.site-slot { flex: 1; min-height: 0; padding: 32px; background: var(--sheet); }
+.site-row > .btn { flex: none; }
+.site-row .copy .state { display: flex; align-items: center; gap: 6px; overflow: visible; }
+.read-all { align-self: flex-start; margin: 4px 0 0 -9px; }
 
 /* ---------- 抽屉 ---------- */
 .drawer-scrim { position: fixed; inset: 0; z-index: calc(var(--z-modal) - 1); background: var(--scrim); opacity: 0; transition: opacity var(--dur-3); }
